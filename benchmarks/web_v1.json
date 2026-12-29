@@ -1,0 +1,19 @@
+{
+  "suite_id": "web_v1",
+  "readonly": true,
+  "description": "纯前端/Web 仓库基准集（源自 baozou-plant 实战暴露的 ISS-008 与 ISS-009）",
+  "tasks": [
+    {
+      "task_id": "web-01-html-js-with-bundle",
+      "user_goal": "对这个前端项目做深度架构分析，梳理入口文件、核心逻辑与潜在隐患",
+      "repo_path": "tests/fixtures/mini_web_repo",
+      "depth": "deep",
+      "expected_route_target": "branch_analyze",
+      "expected_stack_contains": ["JavaScript", "HTML"],
+      "expected_primary_language": "JavaScript",
+      "expected_entrypoint": "index.html",
+      "require_nonempty_code_context": true,
+      "forbidden_in_top_sources": ["bundle.js", "vendor.min.js"]
+    }
+  ]
+}

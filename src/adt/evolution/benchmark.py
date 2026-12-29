@@ -52,6 +52,7 @@ async def run_benchmark_suite(
     stack_checks: list[bool] = []
     entrypoint_checks: list[bool] = []
     context_checks: list[bool] = []
+    handwritten_checks: list[bool] = []
 
     base_root = Path(repo_root).resolve()
     for raw_task in suite.get("tasks", []):
@@ -112,6 +113,15 @@ async def run_benchmark_suite(
             context_ok = bool(cr_data.get("source_files_read")) or int(cr_data.get("symbol_hits", 0)) > 0
             context_checks.append(context_ok)
 
+        handwritten_ok: bool | None = None
+        if task.get("forbidden_in_top_sources"):
+            cr = state.blackboard.get("code_reader") or {}
+            cr_data = cr.get("data") or {}
+            top_sources = list(cr_data.get("source_files_read") or [])
+            forbidden = set(task["forbidden_in_top_sources"])
+            handwritten_ok = bool(top_sources) and not any(s in forbidden for s in top_sources)
+            handwritten_checks.append(handwritten_ok)
+
         task_records.append(
             {
                 "task_id": state.task_id,
@@ -127,6 +137,7 @@ async def run_benchmark_suite(
                 "stack_check_passed": stack_ok,
                 "entrypoint_check_passed": entry_ok,
                 "code_context_nonempty": context_ok,
+                "handwritten_context_passed": handwritten_ok,
                 "retries": state.retries,
                 "latency_ms": state.total_latency_ms,
                 "llm_calls": state.total_llm_calls,
@@ -146,6 +157,7 @@ async def run_benchmark_suite(
         "stack_detection_rate": round(sum(stack_checks) / len(stack_checks), 4) if stack_checks else None,
         "entrypoint_detection_rate": round(sum(entrypoint_checks) / len(entrypoint_checks), 4) if entrypoint_checks else None,
         "code_context_nonempty_rate": round(sum(context_checks) / len(context_checks), 4) if context_checks else None,
+        "handwritten_context_rate": round(sum(handwritten_checks) / len(handwritten_checks), 4) if handwritten_checks else None,
         "avg_retries": round(total_retries / n, 4) if n else None,
         "p50_latency_ms": _percentile(latencies, 0.50),
         "p95_latency_ms": _percentile(latencies, 0.95),

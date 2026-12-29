@@ -209,6 +209,33 @@ class TestAgentDecisionTree(unittest.TestCase):
             # Should prefer core/service.go over tools/diag/main.go when filling top 2 source files
             self.assertEqual(bundle["source_files_read"], ["main.go", "core/service.go"])
 
+    def test_iss008_009_web_entrypoints_and_bundle_demotion(self) -> None:
+        web_fixture = REPO_ROOT / "tests" / "fixtures" / "mini_web_repo"
+        engine = BehaviorTreeEngine.from_yaml(TREE_YAML, executor=LocalDeterministicExecutor())
+        state = asyncio.run(
+            engine.run(
+                {
+                    "user_goal": "对这个前端项目做深度架构分析并梳理入口与核心逻辑",
+                    "repo_path": str(web_fixture),
+                    "depth": "deep",
+                }
+            )
+        )
+        dep = state.blackboard["dep_scanner"]
+        self.assertIn("JavaScript", dep["scan_manifests"]["detected_stack"])
+        self.assertIn("HTML", dep["scan_manifests"]["detected_stack"])
+        self.assertEqual(dep["scan_manifests"]["primary_language"], "JavaScript")
+        self.assertIn("index.html", dep["detect_entrypoints"]["code_entrypoints"])
+        self.assertIn("app.js", dep["detect_entrypoints"]["code_entrypoints"])
+
+        cr_data = state.blackboard["code_reader"]["data"]
+        top_sources = cr_data["source_files_read"]
+        self.assertIn("app.js", top_sources)
+        self.assertIn("coop.js", top_sources)
+        self.assertNotIn("bundle.js", top_sources)
+        self.assertNotIn("vendor.min.js", top_sources)
+        self.assertTrue(state.gatekeeper_passed)
+
 
 if __name__ == "__main__":
     unittest.main()

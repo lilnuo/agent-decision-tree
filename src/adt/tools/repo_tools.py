@@ -44,6 +44,8 @@ EXT_TO_LANG: dict[str, str] = {
     ".tsx": "TypeScript",
     ".js": "JavaScript",
     ".jsx": "JavaScript",
+    ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
     ".rs": "Rust",
     ".cpp": "C/C++",
     ".cc": "C/C++",
@@ -53,7 +55,13 @@ EXT_TO_LANG: dict[str, str] = {
     ".h": "C/C++",
     ".java": "Java",
     ".sql": "SQL",
+    ".html": "HTML",
+    ".htm": "HTML",
+    ".css": "CSS",
+    ".scss": "CSS",
 }
+
+MARKUP_OR_STYLE_LANGS = {"HTML", "CSS", "SQL"}
 
 CODE_ENTRYPOINT_NAMES = {
     "main.go",
@@ -63,8 +71,15 @@ CODE_ENTRYPOINT_NAMES = {
     "cli.py",
     "server.py",
     "manage.py",
+    "index.html",
     "index.ts",
     "index.js",
+    "app.js",
+    "app.ts",
+    "main.js",
+    "main.ts",
+    "server.js",
+    "server.ts",
     "main.rs",
     "lib.rs",
     "main.cpp",
@@ -74,6 +89,21 @@ CODE_ENTRYPOINT_NAMES = {
 DOC_OR_CONFIG_ENTRYPOINTS = {"tree.yaml", "README.md"}
 
 AUX_DIR_PREFIXES = ("tools/", "scripts/", "examples/", "tests/", "test/", "benchmarks/", "fixtures/")
+
+BUNDLED_OR_GENERATED_PATTERNS = (
+    "bundle.js",
+    "bundle.mjs",
+    "bundle.cjs",
+    ".bundle.js",
+    ".bundle.css",
+    ".min.js",
+    ".min.css",
+    ".chunk.js",
+    "_pb2.py",
+    ".pb.go",
+    ".generated.",
+    ".gen.",
+)
 
 SYMBOL_PATTERNS = [
     re.compile(r"^\s*(?:func|type)\s+[A-Za-z0-9_\(\)\*\s]+"),
@@ -166,12 +196,16 @@ def scan_manifests(repo_path: str | Path, listing: dict[str, Any] | None = None)
             if lang not in lang_counts:
                 lang_counts[lang] = 0
 
-    # Determine primary language by file count (tie-broken by root manifest presence)
+    # Determine primary language: prefer real programming languages over markup/style, then by file count & root manifest
     primary_language: str | None = None
     if lang_counts:
         primary_language = max(
             lang_counts.keys(),
-            key=lambda l: (lang_counts[l], 1 if l in root_manifest_langs else 0),
+            key=lambda l: (
+                0 if l in MARKUP_OR_STYLE_LANGS else 1,
+                lang_counts[l],
+                1 if l in root_manifest_langs else 0,
+            ),
         )
 
     # Order detected_stack with primary/manifest languages first
@@ -198,11 +232,18 @@ def _is_aux_path(rel: str) -> bool:
     return any(low.startswith(prefix) or f"/{prefix}" in low for prefix in AUX_DIR_PREFIXES)
 
 
+def _is_bundled_or_generated(rel: str) -> bool:
+    name = Path(rel).name.lower()
+    return any(name == pat or pat in name for pat in BUNDLED_OR_GENERATED_PATTERNS)
+
+
 def detect_entrypoints(repo_path: str | Path, listing: dict[str, Any] | None = None) -> dict[str, Any]:
     listing = listing or list_dir(repo_path, max_depth=4, max_files=300)
     code_entries: list[str] = []
     doc_entries: list[str] = []
     for rel in listing["files"]:
+        if _is_bundled_or_generated(rel):
+            continue
         name = Path(rel).name
         if name in CODE_ENTRYPOINT_NAMES:
             code_entries.append(rel)
@@ -246,9 +287,9 @@ def read_entrypoints_bundle(
         ep = detect_entrypoints(repo_path, listing=listing)
         paths = ep["code_entrypoints"] or ep["doc_entrypoints"]
 
-    # Prefer core non-auxiliary entrypoints first; if fewer than max_files, fill from core source files before tools/
-    core_entries = [p for p in paths if not _is_aux_path(p)]
-    aux_entries = [p for p in paths if _is_aux_path(p)]
+    # Prefer handwritten core entrypoints first; demote auxiliary dirs and bundled/minified artifacts
+    core_entries = [p for p in paths if not _is_aux_path(p) and not _is_bundled_or_generated(p)]
+    aux_entries = [p for p in paths if _is_aux_path(p) and not _is_bundled_or_generated(p)]
     selected: list[str] = list(core_entries[:max_files])
 
     if len(selected) < max_files and listing:
@@ -257,6 +298,7 @@ def read_entrypoints_bundle(
             for f in listing.get("files", [])
             if Path(f).suffix.lower() in EXT_TO_LANG
             and not _is_aux_path(f)
+            and not _is_bundled_or_generated(f)
             and "test" not in Path(f).name.lower()
             and f not in selected
         ]
@@ -303,14 +345,20 @@ def extract_key_symbols(
     listing = listing or list_dir(root, max_depth=4, max_files=240)
     code_files = [f for f in listing["files"] if Path(f).suffix.lower() in EXT_TO_LANG]
 
-    # Put core candidate entrypoints first, then other non-aux non-test code files
+    # Put handwritten core candidate entrypoints first, demoting aux dirs, tests, and bundled/minified files
     ordered: list[str] = []
     for p in candidate_paths or []:
-        if p in code_files and not _is_aux_path(p) and p not in ordered:
+        if p in code_files and not _is_aux_path(p) and not _is_bundled_or_generated(p) and p not in ordered:
             ordered.append(p)
     for p in sorted(
         code_files,
-        key=lambda x: (1 if _is_aux_path(x) else 0, 1 if "test" in x.lower() else 0, x.count("/"), x),
+        key=lambda x: (
+            1 if _is_bundled_or_generated(x) else 0,
+            1 if _is_aux_path(x) else 0,
+            1 if "test" in x.lower() else 0,
+            x.count("/"),
+            x,
+        ),
     ):
         if p not in ordered:
             ordered.append(p)

@@ -15,6 +15,8 @@
 | `ISS-005` | 2026-12-29 | 第二轮迭代压测 + `analyze_v1` 对比 | 高 | `repo_tools.py` + `tree_engine.py` + `host_bridge.py` | 已修复并验证 | `engine-0.2.2` |
 | `ISS-006` | 2026-12-29 | `CQUPT-auto-cpp-train` Step-2 接力复测 | 中 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.2.2` |
 | `ISS-007` | 2026-12-29 | 审阅 `engine-0.2.0-vs-0.2.1-analyze.md` | 低 | `src/adt/evolution/comparator.py` | 已修复并验证 | `engine-0.2.2` |
+| `ISS-008` | 2026-12-29 | `baozou-plant` 纯前端/JS 仓库实战 | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.2.3` |
+| `ISS-009` | 2026-12-29 | `baozou-plant` 纯前端/JS 仓库实战 | 中高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.2.3` |
 
 ---
 
@@ -101,3 +103,24 @@
 - **复现现象**：`analyze_v1` 对比报告把未声明的 `stack_detection_rate` 标注为“当前执行模式未产生该项实测数据”，容易误解为本地模式不支持。
 - **修复方案**：区分“当前执行模式未调用外部大模型/评判器”与“基准集未声明该项断言”。
 - **验证结果**：`engine-0.2.1-vs-0.2.2-analyze.md` 文案已准确区分。
+
+---
+
+### `ISS-008`：纯前端/Web 项目入口全漏（`index.html` / `app.js` / `main.js`）且未统计 HTML/CSS
+- **复现现象**：对 `lilnuo/baozou-plant`（含 `index.html`、`app.js`、`coop.js`、`bundle.js`）运行 `engine-0.2.2`，`detect_entrypoints` 返回空列表 `[]`，且 `detected_stack` 未识别 `HTML`。
+- **根因**：`CODE_ENTRYPOINT_NAMES` 漏掉了前端高频入口（`index.html`、`app.js`、`app.ts`、`main.js`、`main.ts`、`server.js`、`server.ts`），`EXT_TO_LANG` 未纳入 `.html`/`.htm`/`.css`/`.scss`。
+- **修复方案**：补齐前端代码入口与 HTML/CSS 扩展名，并在 `primary_language` 判定中让真实编程语言优先于标记/样式语言（`HTML`/`CSS`/`SQL`），避免纯前端项目被误判主语言为 HTML。
+- **验证结果**：
+  - `web_v1` 基准：`stack_detection_rate` **`0.0% -> 100.0%`**、`entrypoint_detection_rate` **`0.0% -> 100.0%`**；
+  - `baozou-plant` 复测：`detected_stack = ["JavaScript", "HTML"]`，`primary_language = "JavaScript"`，`code_entrypoints = ["app.js", "index.html"]`。
+
+---
+
+### `ISS-009`：打包/压缩产物（`bundle.js`、`*.min.js`）挤占手写源码读取与符号提取名额
+- **复现现象**：`baozou-plant` 里的 `bundle.js`（5,533 行自动打包产物）按字母排在 `coop.js` 前面，在 `web_v1` 修复前基线中直接抢占了 `code_reader` 前 3 个源码读取槽位（`handwritten_context_rate = 0.0%`）。
+- **根因**：`read_entrypoints_bundle` 与 `extract_key_symbols` 仅对 `tools/` 等辅助目录降权，未识别构建打包/压缩/代码生成产物。
+- **修复方案**：新增 `BUNDLED_OR_GENERATED_PATTERNS` 与 `_is_bundled_or_generated()`，自动降权 `bundle.js`、`*.bundle.*`、`*.min.*`、`*.chunk.js`、`*_pb2.py`、`*.pb.go`、`*.generated.*` 等产物。
+- **验证结果**：
+  - `web_v1` 基准：`handwritten_context_rate` **`0.0% -> 100.0%`**，且端到端延迟 **`41.368 ms -> 29.756 ms`（-28.1%）**；
+  - `baozou-plant` 复测：`code_reader.source_files_read = ["app.js", "index.html", "coop.js"]`（3 个全是手写源码，彻底避开 5,533 行 `bundle.js`）；
+  - 新增单测 `test_iss008_009_web_entrypoints_and_bundle_demotion` 通过。

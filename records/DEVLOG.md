@@ -61,3 +61,16 @@
   - **`polyglot_v1` 对比（`0.2.1 -> 0.2.2`）**：三项识别质量保持 **100.0%**，同时平均延迟 **`56.368 ms -> 33.797 ms`（-40.0%）**，P95 **`-44.3%`**；
   - **`analyze_v1` 对比（`0.2.1 -> 0.2.2`）**：全部质量指标保持 **100.0%**，平均延迟 **`41.095 ms -> 29.241 ms`（-28.8%）**，缓存命中 **`3 -> 6`**；
   - **`CQUPT-auto-cpp-train` Step-2 复测**：`repo_mapper` 恢复耗时从 `14.693 ms` 压到 **`0.086 ms`**，`code_reader` 自动读取的核心源码从 `tools/aitest/main.go` 升级为 **`['main.go', 'server/main.go', 'ai/ai.go']`**。
+
+---
+
+## 2026-12-30
+
+### Phase 5：前端/JS 异构仓库（`baozou-plant`）实战与 `v0.2.3` 修复（`op-0008`）
+- **实战目标**：拉取用户纯原生 Web 游戏仓库 `lilnuo/baozou-plant`（`index.html` + `app.js` + `coop.js` + 5,533 行自动打包的 `bundle.js`）进行实战审计，一边抓出该游戏 5 处真 Bug，一边把 `engine-0.2.2` 的 2 个前端盲区（`ISS-008`、`ISS-009`）当场照出：
+  1. `detect_entrypoints` 返回 `[]`，漏掉 `index.html` 和 `app.js`；
+  2. `bundle.js` / `*.min.js` 这类打包产物抢占了手写源码读取与符号提取名额。
+- **先留烂基线再修**：新增自包含前端夹具 `tests/fixtures/mini_web_repo` 与只读基准 `benchmarks/web_v1.json`，先用未改动的 `engine-0.2.2` 跑出真实基线（技术栈 `0.0%`、入口 `0.0%`、手写源码优先率 `0.0%`、延迟 `41.368 ms`）；修完升至 `engine-0.2.3` 后复跑：
+  - `web_v1` 三项前端识别与降噪指标全部跃升至 **`100.0%`**，同时延迟反降到 **`29.756 ms`（-28.1%）**；
+  - `polyglot_v1` 与 `analyze_v1` 回归全部保持 **100.0%** 满分；
+  - `baozou-plant` 复测精准抓出入口 `["app.js", "index.html"]` 与核心手写源码 `["app.js", "index.html", "coop.js"]`。
