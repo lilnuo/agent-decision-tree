@@ -73,9 +73,39 @@ agent-decision-tree/
 
 ---
 
+## 快速开始（零外部依赖，Python 3.10+ 直接跑）
+
+```bash
+# 1. 运行单元测试
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+
+# 2. 单次任务执行（支持 --executor local | host | api）
+#    - local: 零 API 本地确定性基线
+#    - host : 输出带本地核实事实的交接包，由当前强模型宿主（Antigravity/Cursor/Claude Code）接管推理
+#    - api  : OpenAI 兼容接口（配置 ADT_API_KEY / ADT_BASE_URL / ADT_MODEL_*）
+PYTHONPATH=src python3 -m adt run --goal "分析这个项目的核心入口" --repo . --executor local
+
+# 3. 跑只读基准集并留底原始 JSON
+PYTHONPATH=src python3 -m adt bench \
+  --tree config/tree.yaml \
+  --suite benchmarks/analyze_v1.json \
+  --executor local \
+  --out records/runs/v0.1.1/analyze_v1-local.json
+
+# 4. 自动生成两版真实数据对比报告（未实测指标严格标 N/A）
+PYTHONPATH=src python3 -m adt compare \
+  --run-a records/runs/v0.1.0/analyze_v1-local.json \
+  --run-b records/runs/v0.1.1/analyze_v1-local.json \
+  --tree-a archive/v0.1.0/tree.yaml \
+  --tree-b archive/v0.1.1/tree.yaml \
+  --out records/comparisons/v0.1.0-vs-v0.1.1.md
+```
+
+---
+
 ## 演进路线图 (Roadmap)
 
 - [x] **v0.1 蓝图定型**：融合行为树原语、Archive 档案树、经验库、速度与可实现性工程方案
-- [ ] **v0.2 最小可跑闭环 (MVP, ~500 行 Python)**：纯 Python `asyncio` 行为树引擎 + 跑通「项目分析」主干 + 5 道小型只读基准题 + 完成首次 `v0.1 -> v0.2` 真实对比报告
-- [ ] **v0.3 自我迭代自动化**：实现 Reflector / Evolver / Comparator CLI，支持任意两代 Archive 版本横向 Diff 与对比
-- [ ] **v0.4 三主干贯通与缓存优化**：补齐代码工作与深度学习主干 + 基于 Git Commit Hash 的项目画像缓存
+- [x] **v0.2 最小可跑闭环 (MVP)**：零依赖纯 Python 行为树引擎 + 脑子解耦三适配（`local`/`host`/`api`）+ 只读基准集 + 首份真实数据对比（`v0.1.0 -> v0.1.1`）
+- [ ] **v0.3 自我迭代自动化**：实现 Reflector / Evolver 提案生成 + Experience Log 经验库自动读写
+- [ ] **v0.4 三主干贯通与实战深化**：补齐代码工作与深度学习主干工具链 + 宿主/API 真实语义对比实测

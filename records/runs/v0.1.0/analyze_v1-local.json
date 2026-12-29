@@ -1,0 +1,429 @@
+{
+  "run_id": "analyze_v1-local_deterministic-20261229-220455",
+  "timestamp": "2026-12-29T22:04:55+08:00",
+  "tree_version": "0.1.0",
+  "tree_path": "archive/v0.1.0/tree.yaml",
+  "benchmark_suite": "analyze_v1",
+  "benchmark_path": "benchmarks/analyze_v1.json",
+  "executor_mode": "local_deterministic",
+  "summary": {
+    "task_count": 6,
+    "route_accuracy": 0.8333,
+    "gatekeeper_pass_rate": 1.0,
+    "pass_at_1_rate": 1.0,
+    "referenced_files_valid_rate": 1.0,
+    "avg_retries": 0.0,
+    "p50_latency_ms": 28.088,
+    "p95_latency_ms": 48.117,
+    "avg_latency_ms": 28.709,
+    "avg_llm_calls": 0.0,
+    "avg_tokens_used": null,
+    "total_cache_hits": 2,
+    "soft_quality_score": null
+  },
+  "tasks": [
+    {
+      "task_id": "bench-01-fast-debug",
+      "user_goal": "帮我排查这个报错: Traceback (most recent call last): KeyError: 'branches'",
+      "expected_route_target": "fast_path_debug",
+      "actual_route_target": "fast_path_debug",
+      "route_source": "fast_rule",
+      "route_matched": true,
+      "route_path": [
+        "fast_path_debug"
+      ],
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "referenced_files_valid_rate": 1.0,
+      "retries": 0,
+      "latency_ms": 24.746,
+      "llm_calls": 0,
+      "tokens_used": null,
+      "cache_hits": 0,
+      "traces": [
+        {
+          "node_id": "hybrid_router",
+          "node_type": "router",
+          "status": "ok",
+          "latency_ms": 0.128,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "fast_rule -> fast_path_debug"
+        },
+        {
+          "node_id": "fast_path_debug",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 3.602,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "task_id": "bench-02-fast-tutor",
+      "user_goal": "请用通俗类比讲讲行为树里 Sequence 和 Fallback 的区别",
+      "expected_route_target": "fast_path_tutor",
+      "actual_route_target": "fast_path_tutor",
+      "route_source": "fast_rule",
+      "route_matched": true,
+      "route_path": [
+        "fast_path_tutor"
+      ],
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "referenced_files_valid_rate": null,
+      "retries": 0,
+      "latency_ms": 0.19,
+      "llm_calls": 0,
+      "tokens_used": null,
+      "cache_hits": 0,
+      "traces": [
+        {
+          "node_id": "hybrid_router",
+          "node_type": "router",
+          "status": "ok",
+          "latency_ms": 0.083,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "fast_rule -> fast_path_tutor"
+        },
+        {
+          "node_id": "fast_path_tutor",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 0.046,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "task_id": "bench-03-repo-analyze-medium",
+      "user_goal": "分析这个项目的整体目录结构和核心入口",
+      "expected_route_target": "branch_analyze",
+      "actual_route_target": "branch_analyze",
+      "route_source": "branch_rule",
+      "route_matched": true,
+      "route_path": [
+        "repo_mapper",
+        "dep_scanner",
+        "code_reader"
+      ],
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "referenced_files_valid_rate": 1.0,
+      "retries": 0,
+      "latency_ms": 48.117,
+      "llm_calls": 0,
+      "tokens_used": null,
+      "cache_hits": 0,
+      "traces": [
+        {
+          "node_id": "hybrid_router",
+          "node_type": "router",
+          "status": "ok",
+          "latency_ms": 0.222,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "branch_rule -> branch_analyze"
+        },
+        {
+          "node_id": "repo_mapper",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 12.221,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        },
+        {
+          "node_id": "dep_scanner",
+          "node_type": "tool_only",
+          "status": "ok",
+          "latency_ms": 15.758,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        },
+        {
+          "node_id": "parallel_recon",
+          "node_type": "parallel",
+          "status": "ok",
+          "latency_ms": 16.269,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "children=2"
+        },
+        {
+          "node_id": "code_reader",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 9.64,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        },
+        {
+          "node_id": "code_reader_with_fallback",
+          "node_type": "fallback",
+          "status": "ok",
+          "latency_ms": 9.717,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "selected_child_index=0"
+        },
+        {
+          "node_id": "auditor",
+          "node_type": "agent",
+          "status": "skipped",
+          "latency_ms": 0.0,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "condition false: intent == 'audit_arch' or depth == 'deep'"
+        }
+      ]
+    },
+    {
+      "task_id": "bench-04-repo-analyze-fallback",
+      "user_goal": "精读源码调用链，模拟主节点失败验证 Fallback 降级",
+      "expected_route_target": "branch_analyze",
+      "actual_route_target": "fast_path_debug",
+      "route_source": "fast_rule",
+      "route_matched": false,
+      "route_path": [
+        "fast_path_debug"
+      ],
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "referenced_files_valid_rate": 1.0,
+      "retries": 0,
+      "latency_ms": 28.088,
+      "llm_calls": 0,
+      "tokens_used": null,
+      "cache_hits": 0,
+      "traces": [
+        {
+          "node_id": "hybrid_router",
+          "node_type": "router",
+          "status": "ok",
+          "latency_ms": 0.109,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "fast_rule -> fast_path_debug"
+        },
+        {
+          "node_id": "fast_path_debug",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 7.913,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "task_id": "bench-05-repo-audit-deep",
+      "user_goal": "对这个项目做一次深度架构审计，检查潜在隐患",
+      "expected_route_target": "branch_analyze",
+      "actual_route_target": "branch_analyze",
+      "route_source": "branch_rule",
+      "route_matched": true,
+      "route_path": [
+        "repo_mapper(cached)",
+        "dep_scanner",
+        "code_reader",
+        "auditor"
+      ],
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "referenced_files_valid_rate": 1.0,
+      "retries": 0,
+      "latency_ms": 34.738,
+      "llm_calls": 0,
+      "tokens_used": null,
+      "cache_hits": 1,
+      "traces": [
+        {
+          "node_id": "hybrid_router",
+          "node_type": "router",
+          "status": "ok",
+          "latency_ms": 0.249,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "branch_rule -> branch_analyze"
+        },
+        {
+          "node_id": "repo_mapper",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 0.01,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": true,
+          "detail": "repo_cache hit (9cbf290)"
+        },
+        {
+          "node_id": "dep_scanner",
+          "node_type": "tool_only",
+          "status": "ok",
+          "latency_ms": 6.161,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        },
+        {
+          "node_id": "parallel_recon",
+          "node_type": "parallel",
+          "status": "ok",
+          "latency_ms": 6.43,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "children=2"
+        },
+        {
+          "node_id": "code_reader",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 4.782,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        },
+        {
+          "node_id": "code_reader_with_fallback",
+          "node_type": "fallback",
+          "status": "ok",
+          "latency_ms": 4.849,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "selected_child_index=0"
+        },
+        {
+          "node_id": "auditor",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 4.717,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "task_id": "bench-06-single-file-trace",
+      "user_goal": "只帮我解释这一个文件的核心调用链",
+      "expected_route_target": "branch_analyze",
+      "actual_route_target": "branch_analyze",
+      "route_source": "branch_rule",
+      "route_matched": true,
+      "route_path": [
+        "repo_mapper(cached)",
+        "dep_scanner",
+        "code_reader"
+      ],
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "referenced_files_valid_rate": 1.0,
+      "retries": 0,
+      "latency_ms": 36.375,
+      "llm_calls": 0,
+      "tokens_used": null,
+      "cache_hits": 1,
+      "traces": [
+        {
+          "node_id": "hybrid_router",
+          "node_type": "router",
+          "status": "ok",
+          "latency_ms": 0.232,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "branch_rule -> branch_analyze"
+        },
+        {
+          "node_id": "repo_mapper",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 0.008,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": true,
+          "detail": "repo_cache hit (9cbf290)"
+        },
+        {
+          "node_id": "dep_scanner",
+          "node_type": "tool_only",
+          "status": "ok",
+          "latency_ms": 7.92,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        },
+        {
+          "node_id": "parallel_recon",
+          "node_type": "parallel",
+          "status": "ok",
+          "latency_ms": 8.202,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "children=2"
+        },
+        {
+          "node_id": "code_reader",
+          "node_type": "agent",
+          "status": "ok",
+          "latency_ms": 8.319,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": ""
+        },
+        {
+          "node_id": "code_reader_with_fallback",
+          "node_type": "fallback",
+          "status": "ok",
+          "latency_ms": 8.41,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "selected_child_index=0"
+        },
+        {
+          "node_id": "auditor",
+          "node_type": "agent",
+          "status": "skipped",
+          "latency_ms": 0.0,
+          "llm_calls": 0,
+          "tokens_used": null,
+          "cache_hit": false,
+          "detail": "condition false: intent == 'audit_arch' or depth == 'deep'"
+        }
+      ]
+    }
+  ]
+}

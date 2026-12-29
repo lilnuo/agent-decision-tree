@@ -1,5 +1,5 @@
-version: "0.1.0"
-parent_version: null
+version: "0.1.1"
+parent_version: "0.1.0"
 name: "agent-decision-tree"
 description: "面向代码工作、项目分析与深度学习的行为决策树配置（含快慢路径与并发原语）"
 
@@ -33,7 +33,7 @@ root:
   type: "router"
   description: "规则快筛(<10ms)优先，未命中再走轻量模型分类"
   fast_rules:
-    - match: "has_traceback or has_error_log"
+    - match: "has_traceback or (has_error_log and intent == 'fix_bug')"
       target: "fast_path_debug"
     - match: "intent == 'learn_concept' and not has_repo_path"
       target: "fast_path_tutor"

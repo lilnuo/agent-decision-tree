@@ -1,0 +1,58 @@
+"""Blackboard state, node trace, and repo-level cache."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+
+@dataclass
+class NodeTrace:
+    node_id: str
+    node_type: str
+    status: str  # "ok" | "skipped" | "failed" | "fallback_recovered" | "handoff_required"
+    latency_ms: float
+    llm_calls: int = 0
+    tokens_used: int | None = None
+    cache_hit: bool = False
+    detail: str = ""
+
+
+@dataclass
+class TaskState:
+    task_id: str
+    tree_version: str
+    executor_mode: str
+    user_goal: str
+    repo_path: str | None = None
+    route_source: str = ""  # "fast_rule" | "branch_rule" | "fallback_default"
+    route_target: str = ""
+    route_path: list[str] = field(default_factory=list)
+    blackboard: dict[str, Any] = field(default_factory=dict)
+    agent_outputs: list[dict[str, Any]] = field(default_factory=list)
+    traces: list[NodeTrace] = field(default_factory=list)
+    gatekeeper_passed: bool = True
+    gatekeeper_issues: list[str] = field(default_factory=list)
+    retries: int = 0
+    total_latency_ms: float = 0.0
+    total_llm_calls: int = 0
+    total_tokens_used: int | None = None
+    cache_hits: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["traces"] = [asdict(t) for t in self.traces]
+        return payload
+
+
+class RepoCache:
+    """In-memory repository analysis cache keyed by (repo_path, git_head_sha, node_id)."""
+
+    def __init__(self) -> None:
+        self._store: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def get(self, repo_path: str, head_sha: str, node_id: str) -> dict[str, Any] | None:
+        return self._store.get((repo_path, head_sha, node_id))
+
+    def set(self, repo_path: str, head_sha: str, node_id: str, value: dict[str, Any]) -> None:
+        self._store[(repo_path, head_sha, node_id)] = value

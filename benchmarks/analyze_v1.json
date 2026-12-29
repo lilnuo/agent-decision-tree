@@ -1,0 +1,61 @@
+{
+  "suite_id": "analyze_v1",
+  "readonly": true,
+  "description": "不可篡改基础基准集（覆盖快路径路由、项目分析并行测绘、降级兜底、架构审计与缓存复用）",
+  "tasks": [
+    {
+      "task_id": "bench-01-fast-debug",
+      "user_goal": "帮我排查这个报错: Traceback (most recent call last): KeyError: 'branches'",
+      "repo_path": ".",
+      "expected_route_target": "fast_path_debug",
+      "expected_route_source": "fast_rule"
+    },
+    {
+      "task_id": "bench-02-fast-tutor",
+      "user_goal": "请用通俗类比讲讲行为树里 Sequence 和 Fallback 的区别",
+      "repo_path": null,
+      "intent": "learn_concept",
+      "expected_route_target": "fast_path_tutor",
+      "expected_route_source": "fast_rule"
+    },
+    {
+      "task_id": "bench-03-repo-analyze-medium",
+      "user_goal": "分析这个项目的整体目录结构和核心入口",
+      "repo_path": ".",
+      "depth": "medium",
+      "search_query": "BehaviorTreeEngine",
+      "expected_route_target": "branch_analyze",
+      "expected_route_source": "branch_rule"
+    },
+    {
+      "task_id": "bench-04-repo-analyze-fallback",
+      "user_goal": "精读源码调用链，模拟主节点失败验证 Fallback 降级",
+      "repo_path": ".",
+      "depth": "medium",
+      "search_query": "hybrid_router",
+      "simulate_fail_nodes": ["code_reader"],
+      "expected_route_target": "branch_analyze",
+      "expected_route_source": "branch_rule"
+    },
+    {
+      "task_id": "bench-05-repo-audit-deep",
+      "user_goal": "对这个项目做一次深度架构审计，检查潜在隐患",
+      "repo_path": ".",
+      "depth": "deep",
+      "search_query": "gatekeeper",
+      "expected_route_target": "branch_analyze",
+      "expected_route_source": "branch_rule"
+    },
+    {
+      "task_id": "bench-06-single-file-trace",
+      "user_goal": "只帮我解释这一个文件的核心调用链",
+      "repo_path": ".",
+      "intent": "trace_flow",
+      "depth": "medium",
+      "target_files": ["src/adt/engine/tree_engine.py"],
+      "search_query": "BehaviorTreeEngine",
+      "expected_route_target": "branch_analyze",
+      "expected_route_source": "branch_rule"
+    }
+  ]
+}
