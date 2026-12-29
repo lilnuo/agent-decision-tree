@@ -53,6 +53,11 @@
 ```text
 agent-decision-tree/
 ├── README.md                        # 项目定位、架构速览与路线图
+├── records/                         # 【留底专区】每次操作留底、两版数据对比与原始实测 JSON
+│   ├── LEDGER.md                    # 操作与进化总台账（铁律：有据可查，无数据不硬编）
+│   ├── operations/                  # 单次操作留底：改了什么 / 提升了什么 / 降低了什么
+│   ├── comparisons/                 # 两版实测数据对比报告
+│   └── runs/                        # 原始运行与基准实测 JSON（对比数据唯一溯源）
 ├── docs/
 │   ├── architecture.md              # 五层架构、行为树原语、速度与可行性设计、借鉴说明
 │   └── evolution/
@@ -63,6 +68,8 @@ agent-decision-tree/
 ├── archive/                         # （规划中）历史版本配置、血缘与迭代经验库
 └── src/                             # （规划中）轻量 Python 引擎、专职智能体与对比工具
 ```
+
+> **留底铁律**：每次操作必在 [records/LEDGER.md](records/LEDGER.md) 留底，版本间必出数据对比；任何尚未实测的指标一律标注 `N/A`，严禁硬编数据。
 
 ---
 
