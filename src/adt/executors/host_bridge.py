@@ -44,6 +44,9 @@ class HostBridgeExecutor:
         self.host_responses = host_responses or {}
         self.step_mode = step_mode
 
+    def has_response(self, node_id: str) -> bool:
+        return node_id in self.host_responses
+
     async def execute(
         self,
         node_cfg: dict[str, Any],

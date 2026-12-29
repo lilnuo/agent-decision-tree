@@ -99,7 +99,11 @@ def generate_comparison_markdown(
         elif cls == "unchanged":
             unchanged.append(f"- **{label}**：保持 {_fmt_val(vb, kind)}")
         else:
-            unmeasured.append(f"- **{label}**：`N/A`（当前执行模式 `{run_b.get('executor_mode')}` 未产生该项实测数据）")
+            if key in ("avg_tokens_used", "soft_quality_score"):
+                reason = f"当前执行模式 `{run_b.get('executor_mode')}` 未调用外部大模型/评判器"
+            else:
+                reason = f"基准集 `{run_b.get('benchmark_suite')}` 未声明该项断言"
+            unmeasured.append(f"- **{label}**：`N/A`（{reason}）")
 
     # Config diff section
     diff_block = "（未提供两版配置文件路径，跳过配置 Diff）"

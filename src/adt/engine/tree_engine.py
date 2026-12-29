@@ -11,7 +11,7 @@ from adt.engine.gatekeeper import run_deterministic_gatekeeper
 from adt.engine.state import NodeTrace, RepoCache, TaskState
 from adt.executors.base import ExecutorResult, NodeExecutor
 from adt.executors.local_deterministic import LocalDeterministicExecutor
-from adt.tools.repo_tools import git_head_sha, run_tool
+from adt.tools.repo_tools import git_head_sha, list_dir, run_tool
 from adt.utils.expr import eval_condition
 from adt.utils.yaml_loader import load_yaml_file
 
@@ -105,15 +105,55 @@ class BehaviorTreeEngine:
             return
         state.total_tokens_used = (state.total_tokens_used or 0) + tokens
 
+    def _get_cached_listing(self, repo_path: str | None, head_sha: str) -> dict[str, Any] | None:
+        if not repo_path:
+            return None
+        enable_cache = bool(self.settings.get("enable_repo_cache", True))
+        if enable_cache:
+            hit = self.repo_cache.get(str(repo_path), head_sha, "__list_dir__")
+            if hit is not None:
+                return hit
+        listing = list_dir(repo_path, max_depth=4, max_files=300)
+        if enable_cache:
+            self.repo_cache.set(str(repo_path), head_sha, "__list_dir__", listing)
+        return listing
+
     async def _run_tool_only(self, node_cfg: dict[str, Any], ctx: dict[str, Any], state: TaskState) -> bool:
         t0 = time.perf_counter()
         node_id = str(node_cfg.get("id", "tool_node"))
         repo_path = ctx.get("repo_path")
+        head_sha = str(state.blackboard.get("git_head_sha", "norepo"))
+        enable_cache = bool(self.settings.get("enable_repo_cache", True))
+
+        if enable_cache and repo_path:
+            cached = self.repo_cache.get(str(repo_path), head_sha, f"tool:{node_id}")
+            if cached is not None:
+                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+                state.cache_hits += 1
+                state.route_path.append(f"{node_id}(cached)")
+                state.blackboard[node_id] = cached["tool_results"]
+                state.agent_outputs.append(dict(cached["output_record"]))
+                state.traces.append(
+                    NodeTrace(
+                        node_id=node_id,
+                        node_type="tool_only",
+                        status="ok",
+                        latency_ms=elapsed_ms,
+                        llm_calls=0,
+                        tokens_used=None,
+                        cache_hit=True,
+                        detail=f"repo_cache hit ({head_sha})",
+                    )
+                )
+                return True
+
         tool_results: dict[str, Any] = {}
         referenced: list[str] = []
+        base_params = dict(ctx.get("tool_params") or {})
+        base_params["cached_listing"] = state.blackboard.get("__cached_listing__")
 
         for tool_name in node_cfg.get("tools", []):
-            res = await asyncio.to_thread(run_tool, tool_name, repo_path, ctx.get("tool_params"))
+            res = await asyncio.to_thread(run_tool, tool_name, repo_path, base_params)
             tool_results[tool_name] = res
             if isinstance(res, dict):
                 for key in ("manifests", "entrypoints"):
@@ -121,17 +161,23 @@ class BehaviorTreeEngine:
                         referenced.extend(res[key][:5])
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        output_record = {
+            "node_id": node_id,
+            "node_type": "tool_only",
+            "summary": f"[{node_cfg.get('role', node_id)}] 确定性工具扫描完成 ({', '.join(tool_results.keys())})",
+            "referenced_files": list(dict.fromkeys(referenced)),
+            "data": tool_results,
+        }
         state.route_path.append(node_id)
         state.blackboard[node_id] = tool_results
-        state.agent_outputs.append(
-            {
-                "node_id": node_id,
-                "node_type": "tool_only",
-                "summary": f"[{node_cfg.get('role', node_id)}] 确定性工具扫描完成 ({', '.join(tool_results.keys())})",
-                "referenced_files": list(dict.fromkeys(referenced)),
-                "data": tool_results,
-            }
-        )
+        state.agent_outputs.append(output_record)
+        if enable_cache and repo_path:
+            self.repo_cache.set(
+                str(repo_path),
+                head_sha,
+                f"tool:{node_id}",
+                {"tool_results": tool_results, "output_record": output_record},
+            )
         state.traces.append(
             NodeTrace(
                 node_id=node_id,
@@ -174,23 +220,29 @@ class BehaviorTreeEngine:
                 return True
 
         tool_facts: dict[str, Any] = {}
-        tool_params = dict(ctx.get("tool_params") or {})
-        if ctx.get("target_files") and "path" not in tool_params:
-            tool_params["path"] = ctx["target_files"][0]
-        if ctx.get("search_query") and "query" not in tool_params:
-            tool_params["query"] = ctx["search_query"]
+        # If the host bridge already has a completed response for this node during resume, skip redundant disk scans
+        has_presupplied = callable(getattr(self.executor, "has_response", None)) and bool(
+            self.executor.has_response(node_id)
+        )
+        if not has_presupplied:
+            tool_params = dict(ctx.get("tool_params") or {})
+            tool_params["cached_listing"] = state.blackboard.get("__cached_listing__")
+            if ctx.get("target_files") and "path" not in tool_params:
+                tool_params["path"] = ctx["target_files"][0]
+            if ctx.get("search_query") and "query" not in tool_params:
+                tool_params["query"] = ctx["search_query"]
 
-        # Automatically propagate discovered code entrypoints from upstream dep_scanner into downstream tools
-        dep_bb = state.blackboard.get("dep_scanner")
-        if isinstance(dep_bb, dict) and "candidate_paths" not in tool_params:
-            ep_info = dep_bb.get("detect_entrypoints")
-            if isinstance(ep_info, dict):
-                candidates = ep_info.get("code_entrypoints") or ep_info.get("entrypoints") or []
-                if candidates:
-                    tool_params["candidate_paths"] = list(candidates)
+            # Automatically propagate discovered code entrypoints from upstream dep_scanner into downstream tools
+            dep_bb = state.blackboard.get("dep_scanner")
+            if isinstance(dep_bb, dict) and "candidate_paths" not in tool_params:
+                ep_info = dep_bb.get("detect_entrypoints")
+                if isinstance(ep_info, dict):
+                    candidates = ep_info.get("code_entrypoints") or ep_info.get("entrypoints") or []
+                    if candidates:
+                        tool_params["candidate_paths"] = list(candidates)
 
-        for tool_name in node_cfg.get("tools", []):
-            tool_facts[tool_name] = await asyncio.to_thread(run_tool, tool_name, repo_path, tool_params)
+            for tool_name in node_cfg.get("tools", []):
+                tool_facts[tool_name] = await asyncio.to_thread(run_tool, tool_name, repo_path, tool_params)
 
         timeout_s = float(node_cfg.get("timeout_ms", self.settings.get("default_timeout_ms", 30000))) / 1000.0
         try:
@@ -342,7 +394,12 @@ class BehaviorTreeEngine:
             user_goal=str(ctx.get("user_goal", "")),
             repo_path=ctx.get("repo_path"),
         )
-        state.blackboard["git_head_sha"] = git_head_sha(state.repo_path)
+        head_sha = git_head_sha(state.repo_path)
+        state.blackboard["git_head_sha"] = head_sha
+        if state.repo_path:
+            state.blackboard["__cached_listing__"] = await asyncio.to_thread(
+                self._get_cached_listing, state.repo_path, head_sha
+            )
 
         t_route = time.perf_counter()
         route_source, route_target, entry_node = self._route(ctx)

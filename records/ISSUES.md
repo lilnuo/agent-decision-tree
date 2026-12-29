@@ -12,6 +12,9 @@
 | `ISS-002` | 2026-12-29 | `CQUPT-auto-cpp-train` Go 仓库实战 | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.2.1` |
 | `ISS-003` | 2026-12-29 | `CQUPT-auto-cpp-train` Go 仓库实战 | 高 | `repo_tools.py` + `tree_engine.py` | 已修复并验证 | `engine-0.2.1` |
 | `ISS-004` | 2026-12-29 | `CQUPT-auto-cpp-train` 宿主协同实战 | 中高 | `host_bridge.py` + `tree_engine.py` | 已修复并验证 | `engine-0.2.1` |
+| `ISS-005` | 2026-12-29 | 第二轮迭代压测 + `analyze_v1` 对比 | 高 | `repo_tools.py` + `tree_engine.py` + `host_bridge.py` | 已修复并验证 | `engine-0.2.2` |
+| `ISS-006` | 2026-12-29 | `CQUPT-auto-cpp-train` Step-2 接力复测 | 中 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.2.2` |
+| `ISS-007` | 2026-12-29 | 审阅 `engine-0.2.0-vs-0.2.1-analyze.md` | 低 | `src/adt/evolution/comparator.py` | 已修复并验证 | `engine-0.2.2` |
 
 ---
 
@@ -65,3 +68,36 @@
 - **验证结果**：
   - 新增单测 `test_iss004_host_bridge_step_handoff_and_resume` 通过；
   - `CQUPT-auto-cpp-train` 复测确认引擎干净暂停在 `paused_at_node = "repo_mapper"`，不再空跑下游节点。
+
+---
+
+### `ISS-005`：同任务重复 `os.walk` 扫目录 + 未缓存 `tool_only` 与已完成的宿主节点工具扫描
+- **复现现象**：
+  - `engine-0.2.1` 跑 `polyglot_v1` 平均延迟升至 `56.368 ms`、`analyze_v1` 升至 `41.095 ms`；
+  - `CQUPT-auto-cpp-train` Step-2 接力恢复时，已经填好响应的 `repo_mapper` 仍耗时 `14.693 ms`，`parallel_recon` 耗时 `15.026 ms`。
+- **根因**：单次任务里 `scan_manifests`、`detect_entrypoints`、`repo_mapper`、`search_code`、`auditor` 各自独立调用 `os.walk()`；`tool_only` 节点未接入 `RepoCache`；宿主接力恢复时 `_run_agent_node` 在检查 `host_responses` 前仍重复跑了一遍磁盘工具。
+- **修复方案**：
+  - 按 `(repo_path, git_head_sha)` 缓存一次 `list_dir` 索引并在全链路共享；
+  - `tool_only` 节点接入 `RepoCache`；
+  - `HostBridgeExecutor.has_response(node_id)` 命中时跳过该节点的重复磁盘工具扫描。
+- **验证结果**：
+  - `polyglot_v1` 平均延迟 **`56.368 ms -> 33.797 ms`（-40.0%）**，P95 **`-44.3%`**；
+  - `analyze_v1` 平均延迟 **`41.095 ms -> 29.241 ms`（-28.8%）**，缓存命中 **`3 -> 6`**；
+  - `CQUPT-auto-cpp-train` Step-2 恢复：`repo_mapper` **`14.693 ms -> 0.086 ms`**，`parallel_recon` **`15.026 ms -> 1.065 ms`**。
+
+---
+
+### `ISS-006`：`tools/` 等辅助诊断目录里的 `main.go` 抢占核心业务源码读取名额
+- **复现现象**：`CQUPT-auto-cpp-train` Step-2 `code_reader` 默认读取的前 3 个源码文件为 `['main.go', 'server/main.go', 'tools/aitest/main.go']`，辅助工具文件挤掉了 `ai/ai.go` 等核心模块。
+- **根因**：`detect_entrypoints` 与 `read_entrypoints_bundle` 仅按路径深度排序，未对 `tools/`、`scripts/`、`examples/`、`tests/` 等辅助目录降权。
+- **修复方案**：新增 `_is_aux_path()` 降权规则，入口与自动读取优先选核心业务入口与非测试核心源码，最后才补辅助目录。
+- **验证结果**：
+  - `CQUPT-auto-cpp-train` Step-2 复测：`source_files_read` 变为 **`['main.go', 'server/main.go', 'ai/ai.go']`**；
+  - 新增单测 `test_iss005_006_tool_cache_and_aux_entrypoint_demotion` 通过。
+
+---
+
+### `ISS-007`：`comparator.py` 对未声明断言的 `N/A` 原因文案不精准
+- **复现现象**：`analyze_v1` 对比报告把未声明的 `stack_detection_rate` 标注为“当前执行模式未产生该项实测数据”，容易误解为本地模式不支持。
+- **修复方案**：区分“当前执行模式未调用外部大模型/评判器”与“基准集未声明该项断言”。
+- **验证结果**：`engine-0.2.1-vs-0.2.2-analyze.md` 文案已准确区分。

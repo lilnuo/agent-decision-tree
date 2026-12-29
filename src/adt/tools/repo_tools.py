@@ -73,6 +73,8 @@ CODE_ENTRYPOINT_NAMES = {
 
 DOC_OR_CONFIG_ENTRYPOINTS = {"tree.yaml", "README.md"}
 
+AUX_DIR_PREFIXES = ("tools/", "scripts/", "examples/", "tests/", "test/", "benchmarks/", "fixtures/")
+
 SYMBOL_PATTERNS = [
     re.compile(r"^\s*(?:func|type)\s+[A-Za-z0-9_\(\)\*\s]+"),
     re.compile(r"^\s*(?:async\s+def|def|class)\s+[A-Za-z0-9_]+"),
@@ -143,8 +145,8 @@ def list_dir(repo_path: str | Path, max_depth: int = 4, max_files: int = 240) ->
     }
 
 
-def scan_manifests(repo_path: str | Path) -> dict[str, Any]:
-    listing = list_dir(repo_path, max_depth=4, max_files=300)
+def scan_manifests(repo_path: str | Path, listing: dict[str, Any] | None = None) -> dict[str, Any]:
+    listing = listing or list_dir(repo_path, max_depth=4, max_files=300)
     files = listing["files"]
     found_manifests = [f for f in files if Path(f).name in MANIFEST_NAMES or f.endswith((".yaml", ".yml"))]
 
@@ -191,8 +193,13 @@ def scan_manifests(repo_path: str | Path) -> dict[str, Any]:
     }
 
 
-def detect_entrypoints(repo_path: str | Path) -> dict[str, Any]:
-    listing = list_dir(repo_path, max_depth=4, max_files=300)
+def _is_aux_path(rel: str) -> bool:
+    low = rel.lower()
+    return any(low.startswith(prefix) or f"/{prefix}" in low for prefix in AUX_DIR_PREFIXES)
+
+
+def detect_entrypoints(repo_path: str | Path, listing: dict[str, Any] | None = None) -> dict[str, Any]:
+    listing = listing or list_dir(repo_path, max_depth=4, max_files=300)
     code_entries: list[str] = []
     doc_entries: list[str] = []
     for rel in listing["files"]:
@@ -202,9 +209,9 @@ def detect_entrypoints(repo_path: str | Path) -> dict[str, Any]:
         elif name in DOC_OR_CONFIG_ENTRYPOINTS:
             doc_entries.append(rel)
 
-    # Prioritize shallower paths (e.g. main.go before tools/*/main.go)
-    code_entries.sort(key=lambda p: (p.count("/"), p))
-    doc_entries.sort(key=lambda p: (p.count("/"), p))
+    # Prioritize core non-auxiliary paths first, then shallower paths (main.go -> server/main.go -> tools/*/main.go)
+    code_entries.sort(key=lambda p: (1 if _is_aux_path(p) else 0, p.count("/"), p))
+    doc_entries.sort(key=lambda p: (1 if _is_aux_path(p) else 0, p.count("/"), p))
     return {
         "code_entrypoints": code_entries,
         "doc_entrypoints": doc_entries,
@@ -231,16 +238,43 @@ def read_entrypoints_bundle(
     candidate_paths: list[str] | None = None,
     max_files: int = 3,
     max_lines_per_file: int = 50,
+    listing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Reads top verified code entrypoints so downstream nodes always receive concrete source code."""
+    """Reads top verified core code entrypoints (demoting tools/examples) so downstream nodes get rich source code."""
     paths = list(candidate_paths or [])
     if not paths:
-        ep = detect_entrypoints(repo_path)
+        ep = detect_entrypoints(repo_path, listing=listing)
         paths = ep["code_entrypoints"] or ep["doc_entrypoints"]
+
+    # Prefer core non-auxiliary entrypoints first; if fewer than max_files, fill from core source files before tools/
+    core_entries = [p for p in paths if not _is_aux_path(p)]
+    aux_entries = [p for p in paths if _is_aux_path(p)]
+    selected: list[str] = list(core_entries[:max_files])
+
+    if len(selected) < max_files and listing:
+        core_sources = [
+            f
+            for f in listing.get("files", [])
+            if Path(f).suffix.lower() in EXT_TO_LANG
+            and not _is_aux_path(f)
+            and "test" not in Path(f).name.lower()
+            and f not in selected
+        ]
+        core_sources.sort(key=lambda p: (p.count("/"), p))
+        for src in core_sources:
+            if len(selected) >= max_files:
+                break
+            selected.append(src)
+
+    for aux in aux_entries:
+        if len(selected) >= max_files:
+            break
+        if aux not in selected:
+            selected.append(aux)
 
     files_out: list[dict[str, Any]] = []
     source_files_read: list[str] = []
-    for rel in paths[:max_files]:
+    for rel in selected[:max_files]:
         res = read_file_safe(repo_path, rel, max_lines=max_lines_per_file)
         if res.get("exists"):
             files_out.append(res)
@@ -259,21 +293,25 @@ def extract_key_symbols(
     candidate_paths: list[str] | None = None,
     max_files: int = 8,
     max_hits: int = 25,
+    listing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Fallback structural symbol scan when no explicit search_query is supplied."""
     root = Path(repo_path).resolve()
     if not root.exists():
         return {"mode": "key_symbols", "query": "", "hits": []}
 
-    listing = list_dir(root, max_depth=4, max_files=240)
+    listing = listing or list_dir(root, max_depth=4, max_files=240)
     code_files = [f for f in listing["files"] if Path(f).suffix.lower() in EXT_TO_LANG]
 
-    # Put candidate entrypoints first, then other non-test code files
+    # Put core candidate entrypoints first, then other non-aux non-test code files
     ordered: list[str] = []
     for p in candidate_paths or []:
-        if p in code_files and p not in ordered:
+        if p in code_files and not _is_aux_path(p) and p not in ordered:
             ordered.append(p)
-    for p in sorted(code_files, key=lambda x: (1 if "test" in x.lower() else 0, x.count("/"), x)):
+    for p in sorted(
+        code_files,
+        key=lambda x: (1 if _is_aux_path(x) else 0, 1 if "test" in x.lower() else 0, x.count("/"), x),
+    ):
         if p not in ordered:
             ordered.append(p)
 
@@ -296,15 +334,16 @@ def search_code(
     query: str,
     max_hits: int = 12,
     candidate_paths: list[str] | None = None,
+    listing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     root = Path(repo_path).resolve()
     if not root.exists():
         return {"query": query, "hits": []}
     if not query.strip():
-        return extract_key_symbols(root, candidate_paths=candidate_paths, max_hits=max_hits)
+        return extract_key_symbols(root, candidate_paths=candidate_paths, max_hits=max_hits, listing=listing)
 
     needle = query.lower()
-    listing = list_dir(root, max_depth=4, max_files=240)
+    listing = listing or list_dir(root, max_depth=4, max_files=240)
     hits: list[dict[str, Any]] = []
     for rel in listing["files"]:
         target = root / rel
@@ -326,17 +365,19 @@ def run_tool(tool_name: str, repo_path: str | Path | None, params: dict[str, Any
     params = params or {}
     if not repo_path:
         return {"tool": tool_name, "skipped": True, "reason": "no_repo_path"}
+    cached_listing = params.get("cached_listing")
     if tool_name == "list_dir":
-        return list_dir(repo_path)
+        return cached_listing if cached_listing is not None else list_dir(repo_path)
     if tool_name == "scan_manifests":
-        return scan_manifests(repo_path)
+        return scan_manifests(repo_path, listing=cached_listing)
     if tool_name == "detect_entrypoints":
-        return detect_entrypoints(repo_path)
+        return detect_entrypoints(repo_path, listing=cached_listing)
     if tool_name == "search_code":
         return search_code(
             repo_path,
             str(params.get("query", "")),
             candidate_paths=params.get("candidate_paths"),
+            listing=cached_listing,
         )
     if tool_name == "read_file":
         rel = params.get("path")
@@ -345,7 +386,11 @@ def run_tool(tool_name: str, repo_path: str | Path | None, params: dict[str, Any
             if res.get("exists") and Path(str(rel)).suffix.lower() in EXT_TO_LANG:
                 res["source_files_read"] = [str(rel)]
             return res
-        return read_entrypoints_bundle(repo_path, candidate_paths=params.get("candidate_paths"))
+        return read_entrypoints_bundle(
+            repo_path,
+            candidate_paths=params.get("candidate_paths"),
+            listing=cached_listing,
+        )
     if tool_name == "git_diff":
         return {"head_sha": git_head_sha(repo_path)}
     if tool_name == "run_tests":

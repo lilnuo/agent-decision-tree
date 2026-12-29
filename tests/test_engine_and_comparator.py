@@ -188,6 +188,27 @@ class TestAgentDecisionTree(unittest.TestCase):
         self.assertTrue(facts["read_file"]["source_files_read"])
         self.assertGreater(len(facts["search_code"]["hits"]), 0)
 
+    def test_iss005_006_tool_cache_and_aux_entrypoint_demotion(self) -> None:
+        from adt.tools.repo_tools import detect_entrypoints, read_entrypoints_bundle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "main.go").write_text("package main\nfunc main(){}\n", encoding="utf-8")
+            (root / "core").mkdir()
+            (root / "core" / "service.go").write_text("package core\nfunc Run(){}\n", encoding="utf-8")
+            (root / "tools" / "diag").mkdir(parents=True)
+            (root / "tools" / "diag" / "main.go").write_text("package main\nfunc main(){}\n", encoding="utf-8")
+
+            ep = detect_entrypoints(root)
+            self.assertEqual(ep["code_entrypoints"][0], "main.go")
+            self.assertEqual(ep["code_entrypoints"][-1], "tools/diag/main.go")
+
+            from adt.tools.repo_tools import list_dir
+
+            bundle = read_entrypoints_bundle(root, candidate_paths=ep["code_entrypoints"], max_files=2, listing=list_dir(root))
+            # Should prefer core/service.go over tools/diag/main.go when filling top 2 source files
+            self.assertEqual(bundle["source_files_read"], ["main.go", "core/service.go"])
+
 
 if __name__ == "__main__":
     unittest.main()
