@@ -1,46 +1,50 @@
 # agent-decision-tree
 
-一个面向 **代码工作、项目分析与深度学习** 的 **可自我迭代决策树多智能体框架**。
+一个面向 **代码工作、项目分析与深度学习** 的 **轻量、高速、可自我迭代的行为决策树多智能体框架**。
 
-> 核心理念：用一棵显式、可配置的决策树分管多个单一职责的专职智能体；并引入 **自我迭代（RSI）+ 差异对比（Diff & Compare）** 闭环，让决策树和智能体在每次进化后**清晰说出改了什么、为什么改，并用同题对比验证到底变强了还是变弱了**。
-
----
-
-## 为什么做这个项目？
-
-1. **解决“全能单 Agent”的混乱**：写代码、分析陌生仓库、学原理是三种完全不同的认知模式。拆成专职智能体，每个边界清晰、Prompt 精简、好调优。
-2. **决策树可控、可观测**：每一步为什么走到这个 Agent、带了什么上下文，全部显式记录，不像自由对话式 Multi-Agent 那样容易跑偏或死循环。
-3. **可自我迭代，且拒绝“盲目改版”**：系统能基于历史运行轨迹自我提出优化方案（改路由、改节点、改 Prompt），但**必须产出结构化 Diff + 前后同题对比报告**，有效才晋级，退化就回滚。
+> 核心理念：吸收 **行为树（Behavior Tree）** 的可控编排与 **自进化智能体（RSI）** 的闭环实证思想——用声明式 YAML 树分管单一职责的专职智能体；每次自我迭代遵循**控制变量法**，在**只读基准集**上实测对比，**清晰说出改了什么、为什么改、快了还是慢了、强了还是弱了**。
 
 ---
 
-## 核心架构速览（五层设计）
+## 为什么做这个项目？（差异化定位）
+
+市面上已有不少优秀的科研级自进化框架（如 AFlow、Darwin Gödel Machine、EvoAgentX、OpenEvolve），但它们普遍偏重“高成本自动搜索刷学术榜单”。
+
+`agent-decision-tree` 聚焦于 **个人日常研发与学习的务实落地**：
+1. **低延迟可用**：硬规则前置 + 快慢模型分层 + 简单任务单跳短路 + `Parallel` 异步并发，不让多智能体拖成“一问等一分钟”。
+2. **高可实现性（Config-First）**：核心行为树引擎约 200 行纯 Python（`asyncio` + `YAML`）即可写清；自我迭代优先作用于 `tree.yaml` 与 `prompts/`，安全可控、Diff 清晰、不把引擎改崩。
+3. **透明可对比进化**：吸收 DGM 的 **Archive 版本档案树** 与 AFlow 的 **Experience 经验库**，每次只动一个层级变量，强制产出「差异说明 + 同题前后对比报告」。
+
+---
+
+## 五层架构速览
 
 ```text
-用户输入（代码需求 / 仓库路径 / 报错 / 学习主题）
+用户输入（需求 / 仓库路径 / 报错 / 学习问题）
         │
         ▼
-[L1] 根路由节点 (Root Router)
-   ├── 主干 A：代码工作 (Build & Fix)     -> Architect / Coder / Debugger / Reviewer
-   ├── 主干 B：项目分析 (Project Analysis) -> Repo Mapper / Code Reader / Auditor
-   └── 主干 C：深度学习 (Learning)         -> Tutor / Coach / Note-Taker
+[L1] 混合路由节点 (Hybrid Router：规则快筛 <10ms + 轻量模型兜底)
+   ├── 简单任务 ──► 单跳直达快路径 (Fast Path，跳过深层流水线)
+   └── 复杂任务 ──► 进入行为树主干 (Sequence / Fallback / Parallel / Decorator)
+         ├── 主干 A：代码工作 (Build & Fix)     -> Architect / Debugger / Coder / Reviewer
+         ├── 主干 B：项目分析 (Project Analysis) -> Repo Mapper / Code Reader / Auditor
+         └── 主干 C：深度学习 (Learning)         -> Tutor / Coach / Note-Taker
         │
         ▼
-[L3] 汇聚与质量闸门 (Aggregator & Gatekeeper)
-   └── 校验不通过则带原因打回重试（设上限防死循环）
+[L3] 质量闸门 (Gatekeeper：确定性硬检查优先 + 失败带因重试)
         │
         ▼
-[L4] 状态、轨迹与记忆层 (TaskState / Trace / Memory)
+[L4] 黑板状态、缓存与轨迹 (Blackboard / Repo Cache / Trace / Experience Log)
         │
-        ▼
-[L5] 自我迭代与版本对比引擎 (Evolution & Diff Engine)  ◄── 核心特色
-   1. 复盘轨迹 (Reflector)  -> 找瓶颈（误路由、重试多、质量低）
-   2. 生成变异 (Evolver)    -> 提出最小原子改动 + 输出「差异说明」
-   3. 同题对比 (Comparator) -> 新旧版本跑同一组基准任务，输出对比表
-   4. 晋级/回滚 (Gate)      -> 指标提升则升级版本，否则回滚
+        ▼ (离线异步执行，0 阻塞在线响应)
+[L5] 自我迭代与版本对比引擎 (Offline Evolution & Diff Engine)
+   1. Reflector  (复盘官)  -> 结合 Trace + Experience Log 定位瓶颈
+   2. Evolver    (迭代官)  -> 控制变量只改一层(L1节点 / L2路由 / L3拓扑)，输出差异说明
+   3. Comparator (对比器)  -> 在「只读基准集」上对比基线 vs 候选（质量 + 速度 + 成本）
+   4. Archive    (档案树)  -> 记录父子血缘与指标，保留有潜力的垫脚石版本，决定晋级或回滚
 ```
 
-详细设计见：[docs/architecture.md](docs/architecture.md)
+详细架构、速度优化策略与工程可行性分析见：[docs/architecture.md](docs/architecture.md)
 
 ---
 
@@ -48,21 +52,23 @@
 
 ```text
 agent-decision-tree/
-├── README.md                        # 项目定位、核心思路与路线图
+├── README.md                        # 项目定位、架构速览与路线图
 ├── docs/
-│   ├── architecture.md              # 五层架构、数据契约与自我迭代对比机制
+│   ├── architecture.md              # 五层架构、行为树原语、速度与可行性设计、借鉴说明
 │   └── evolution/
-│       └── v0.1-template.md         # 每次自我迭代的「差异说明 & 前后对比」报告模板
+│       └── v0.1-template.md         # 自我迭代「差异说明 & 前后对比」标准报告模板
 ├── config/
-│   └── tree.yaml                    # 声明式决策树配置 (v0.1)
-└── src/                             # （规划中）调度引擎、专职智能体、工具与对比评测器
+│   └── tree.yaml                    # 声明式行为决策树配置 (v0.1，含快慢路径与并发节点)
+├── benchmarks/                      # （规划中，对迭代模块只读）基准测试集与硬指标评分器
+├── archive/                         # （规划中）历史版本配置、血缘与迭代经验库
+└── src/                             # （规划中）轻量 Python 引擎、专职智能体与对比工具
 ```
 
 ---
 
 ## 演进路线图 (Roadmap)
 
-- [x] **v0.1 立项与蓝图**：确立五层架构、声明式 `tree.yaml`、自我迭代与对比报告规范
-- [ ] **v0.2 最小可执行引擎 (MVP)**：实现 `tree.yaml` 解析调度器 + 先跑通「项目分析」主干 + Trace 日志记录
-- [ ] **v0.3 自我迭代与对比闭环**：实现 Reflector + Evolver + Comparator，支持自动产出 `vN` vs `vN+1` 差异与实测对比报告
-- [ ] **v0.4 三主干贯通与记忆沉淀**：补齐「代码工作」与「深度学习」主干 + 长期项目画像与学习笔记归档
+- [x] **v0.1 蓝图定型**：融合行为树原语、Archive 档案树、经验库、速度与可实现性工程方案
+- [ ] **v0.2 最小可跑闭环 (MVP, ~500 行 Python)**：纯 Python `asyncio` 行为树引擎 + 跑通「项目分析」主干 + 5 道小型只读基准题 + 完成首次 `v0.1 -> v0.2` 真实对比报告
+- [ ] **v0.3 自我迭代自动化**：实现 Reflector / Evolver / Comparator CLI，支持任意两代 Archive 版本横向 Diff 与对比
+- [ ] **v0.4 三主干贯通与缓存优化**：补齐代码工作与深度学习主干 + 基于 Git Commit Hash 的项目画像缓存
