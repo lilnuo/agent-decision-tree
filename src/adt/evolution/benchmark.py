@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from adt import __version__ as ENGINE_VERSION
 from adt.engine.state import RepoCache
 from adt.engine.tree_engine import BehaviorTreeEngine
 from adt.executors.base import NodeExecutor
@@ -48,12 +49,18 @@ async def run_benchmark_suite(
     total_llm_calls = 0
     total_cache_hits = 0
     tokens_list: list[int] = []
+    stack_checks: list[bool] = []
+    entrypoint_checks: list[bool] = []
+    context_checks: list[bool] = []
 
     base_root = Path(repo_root).resolve()
     for raw_task in suite.get("tasks", []):
         task = dict(raw_task)
-        if task.get("repo_path") == ".":
+        rp = task.get("repo_path")
+        if rp == ".":
             task["repo_path"] = str(base_root)
+        elif isinstance(rp, str) and not Path(rp).is_absolute():
+            task["repo_path"] = str((base_root / rp).resolve())
 
         state = await engine.run(task)
         expected_target = task.get("expected_route_target")
@@ -76,6 +83,35 @@ async def run_benchmark_suite(
         if state.total_tokens_used is not None:
             tokens_list.append(state.total_tokens_used)
 
+        # Objective tool-quality checks (only evaluated when explicitly requested by benchmark task)
+        dep_bb = state.blackboard.get("dep_scanner") or {}
+        manifest_info = dep_bb.get("scan_manifests") or {}
+        entry_info = dep_bb.get("detect_entrypoints") or {}
+
+        stack_ok: bool | None = None
+        if task.get("expected_stack_contains") or task.get("expected_primary_language"):
+            detected_stack = set(manifest_info.get("detected_stack") or [])
+            want_tags = set(task.get("expected_stack_contains") or [])
+            want_primary = task.get("expected_primary_language")
+            got_primary = manifest_info.get("primary_language")
+            stack_ok = want_tags.issubset(detected_stack) and (
+                want_primary is None or got_primary == want_primary
+            )
+            stack_checks.append(stack_ok)
+
+        entry_ok: bool | None = None
+        if task.get("expected_entrypoint"):
+            found_entries = entry_info.get("entrypoints") or []
+            entry_ok = task["expected_entrypoint"] in found_entries
+            entrypoint_checks.append(entry_ok)
+
+        context_ok: bool | None = None
+        if task.get("require_nonempty_code_context"):
+            cr = state.blackboard.get("code_reader") or {}
+            cr_data = cr.get("data") or {}
+            context_ok = bool(cr_data.get("source_files_read")) or int(cr_data.get("symbol_hits", 0)) > 0
+            context_checks.append(context_ok)
+
         task_records.append(
             {
                 "task_id": state.task_id,
@@ -88,6 +124,9 @@ async def run_benchmark_suite(
                 "gatekeeper_passed": state.gatekeeper_passed,
                 "gatekeeper_issues": state.gatekeeper_issues,
                 "referenced_files_valid_rate": ref_rate,
+                "stack_check_passed": stack_ok,
+                "entrypoint_check_passed": entry_ok,
+                "code_context_nonempty": context_ok,
                 "retries": state.retries,
                 "latency_ms": state.total_latency_ms,
                 "llm_calls": state.total_llm_calls,
@@ -104,6 +143,9 @@ async def run_benchmark_suite(
         "gatekeeper_pass_rate": round(gatekeeper_passes / n, 4) if n else None,
         "pass_at_1_rate": round(pass_at_1_count / n, 4) if n else None,
         "referenced_files_valid_rate": round(sum(valid_rates) / len(valid_rates), 4) if valid_rates else None,
+        "stack_detection_rate": round(sum(stack_checks) / len(stack_checks), 4) if stack_checks else None,
+        "entrypoint_detection_rate": round(sum(entrypoint_checks) / len(entrypoint_checks), 4) if entrypoint_checks else None,
+        "code_context_nonempty_rate": round(sum(context_checks) / len(context_checks), 4) if context_checks else None,
         "avg_retries": round(total_retries / n, 4) if n else None,
         "p50_latency_ms": _percentile(latencies, 0.50),
         "p95_latency_ms": _percentile(latencies, 0.95),
@@ -120,6 +162,7 @@ async def run_benchmark_suite(
     report = {
         "run_id": run_id,
         "timestamp": now_iso,
+        "engine_version": ENGINE_VERSION,
         "tree_version": version,
         "tree_path": str(tree_file),
         "benchmark_suite": suite["suite_id"],

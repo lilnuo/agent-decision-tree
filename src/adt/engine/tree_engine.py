@@ -180,6 +180,15 @@ class BehaviorTreeEngine:
         if ctx.get("search_query") and "query" not in tool_params:
             tool_params["query"] = ctx["search_query"]
 
+        # Automatically propagate discovered code entrypoints from upstream dep_scanner into downstream tools
+        dep_bb = state.blackboard.get("dep_scanner")
+        if isinstance(dep_bb, dict) and "candidate_paths" not in tool_params:
+            ep_info = dep_bb.get("detect_entrypoints")
+            if isinstance(ep_info, dict):
+                candidates = ep_info.get("code_entrypoints") or ep_info.get("entrypoints") or []
+                if candidates:
+                    tool_params["candidate_paths"] = list(candidates)
+
         for tool_name in node_cfg.get("tools", []):
             tool_facts[tool_name] = await asyncio.to_thread(run_tool, tool_name, repo_path, tool_params)
 
@@ -226,6 +235,10 @@ class BehaviorTreeEngine:
                     tokens_used=result.tokens_used,
                 )
             )
+            if result.status == "handoff_required" and getattr(self.executor, "step_mode", False):
+                if state.paused_at_node is None:
+                    state.paused_at_node = node_id
+                    state.pending_handoff = result.data.get("handoff_packet")
             return True
 
         state.traces.append(
@@ -267,6 +280,8 @@ class BehaviorTreeEngine:
                 ok = await self._run_node(child, ctx, state)
                 if not ok:
                     return False
+                if state.paused_at_node is not None:
+                    return True
             return True
 
         if node_type == "parallel":
@@ -349,6 +364,8 @@ class BehaviorTreeEngine:
 
         for attempt in range(max_retries + 1):
             await self._run_node(entry_node, ctx, state)
+            if state.paused_at_node is not None:
+                break
             passed, issues, valid_rate = run_deterministic_gatekeeper(state, checks)
             state.gatekeeper_passed = passed
             state.gatekeeper_issues = issues

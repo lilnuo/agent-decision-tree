@@ -53,8 +53,10 @@
 ```text
 agent-decision-tree/
 ├── README.md                        # 项目定位、架构速览与路线图
-├── records/                         # 【留底专区】每次操作留底、两版数据对比与原始实测 JSON
+├── records/                         # 【留底专区】每次操作留底、问题记录、开发日志与原始实测 JSON
 │   ├── LEDGER.md                    # 操作与进化总台账（铁律：有据可查，无数据不硬编）
+│   ├── DEVLOG.md                    # 项目开发日志（决策、踩坑与实战复盘）
+│   ├── ISSUES.md                    # 问题记录表（ISS-XXX 根因、修复与回归验证）
 │   ├── operations/                  # 单次操作留底：改了什么 / 提升了什么 / 降低了什么
 │   ├── comparisons/                 # 两版实测数据对比报告
 │   └── runs/                        # 原始运行与基准实测 JSON（对比数据唯一溯源）
@@ -81,9 +83,10 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 # 2. 单次任务执行（支持 --executor local | host | api）
 #    - local: 零 API 本地确定性基线
-#    - host : 输出带本地核实事实的交接包，由当前强模型宿主（Antigravity/Cursor/Claude Code）接管推理
+#    - host : 分步接力模式（--handoff-mode step|batch，可用 --host-responses resp.json 续跑）
 #    - api  : OpenAI 兼容接口（配置 ADT_API_KEY / ADT_BASE_URL / ADT_MODEL_*）
 PYTHONPATH=src python3 -m adt run --goal "分析这个项目的核心入口" --repo . --executor local
+PYTHONPATH=src python3 -m adt run --goal "深度分析项目架构" --repo . --depth deep --executor host --handoff-mode step
 
 # 3. 跑只读基准集并留底原始 JSON
 PYTHONPATH=src python3 -m adt bench \

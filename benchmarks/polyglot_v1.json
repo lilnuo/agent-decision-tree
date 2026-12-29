@@ -1,0 +1,29 @@
+{
+  "suite_id": "polyglot_v1",
+  "readonly": true,
+  "description": "多语言与真实仓库工具质量基准集（源自 CQUPT-auto-cpp-train 实战暴露的 4 个问题）",
+  "tasks": [
+    {
+      "task_id": "poly-01-go-repo-no-query",
+      "user_goal": "对这个 Go 项目做深度架构分析，梳理目录结构、核心调用链并审计潜在隐患",
+      "repo_path": "tests/fixtures/mini_go_repo",
+      "depth": "deep",
+      "expected_route_target": "branch_analyze",
+      "expected_stack_contains": ["Go"],
+      "expected_primary_language": "Go",
+      "expected_entrypoint": "main.go",
+      "require_nonempty_code_context": true
+    },
+    {
+      "task_id": "poly-02-python-repo-no-query",
+      "user_goal": "对这个 Python 项目做深度架构分析并梳理核心入口",
+      "repo_path": ".",
+      "depth": "deep",
+      "expected_route_target": "branch_analyze",
+      "expected_stack_contains": ["Python"],
+      "expected_primary_language": "Python",
+      "expected_entrypoint": "src/adt/__main__.py",
+      "require_nonempty_code_context": true
+    }
+  ]
+}

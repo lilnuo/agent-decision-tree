@@ -12,6 +12,8 @@
 ```text
 records/
 ├── LEDGER.md                 # 本总台账（按操作编号递增）
+├── DEVLOG.md                 # 项目开发日志（阶段决策、踩坑与实战复盘）
+├── ISSUES.md                 # 问题记录与复盘表（ISS-XXX 编号追踪）
 ├── operations/               # 单次操作留底：op-XXXX-<slug>.md
 ├── comparisons/              # 两版对比报告：<verA>-vs-<verB>.md
 └── runs/                     # 原始实测数据（JSON，后续每次基准运行自动落盘）
@@ -26,5 +28,6 @@ records/
 | `op-0001` | 2026-12-29 09:09 | `bfec384` | 文档 & 配置 (`v0.1.0-draft1`) | 初始化五层架构蓝图、初版 `tree.yaml` 与对比模板 | `N/A`（纯蓝图阶段） | [op-0001](operations/op-0001-init-blueprint.md) |
 | `op-0002` | 2026-12-29 21:39 | `f7a8734` | 文档 & 配置 (`v0.1.0-draft2`) | 融入行为树原语、Archive/经验库、快慢路径与可行性设计 | `N/A`（纯蓝图阶段） | [op-0002](operations/op-0002-bt-and-latency-upgrade.md) · [对比 op-0001 vs op-0002](comparisons/op-0001-vs-op-0002.md) |
 | `op-0003` | 2026-12-29 21:48 | `9cbf290` | 治理与留底体系 | 建立 `records/` 留底台账、补录历史留底与对比、写入“严禁硬编”铁律 | `N/A`（治理规范建设） | [op-0003](operations/op-0003-establish-records-ledger.md) |
-| `op-0004` | 2026-12-29 22:05 | *(本次提交)* | 引擎开发 (`v0.2` MVP) | 落地零依赖脑子解耦行为树引擎（`local`/`host`/`api`）+ 只读基准集 + `v0.1.0` 首轮实测 | 已有实测 (`local_deterministic`, 6题, 路由 83.3%) | [op-0004](operations/op-0004-v02-engine-and-executors.md) · [raw JSON](runs/v0.1.0/analyze_v1-local.json) |
-| `op-0005` | 2026-12-29 22:06 | *(本次提交)* | L2 路由层 (`v0.1.0 -> v0.1.1`) | 收紧 `fast_path_debug` 规则修复误劫持，自动产出首份真实数据两版对比 | 已有实测 (`local_deterministic`, 路由 83.3% -> 100.0%) | [op-0005](operations/op-0005-route-fix-v010-to-v011.md) · [对比 v0.1.0 vs v0.1.1](comparisons/v0.1.0-vs-v0.1.1.md) |
+| `op-0004` | 2026-12-29 22:05 | `ae59bd3` | 引擎开发 (`v0.2` MVP) | 落地零依赖脑子解耦行为树引擎（`local`/`host`/`api`）+ 只读基准集 + `v0.1.0` 首轮实测 | 已有实测 (`local_deterministic`, 6题, 路由 83.3%) | [op-0004](operations/op-0004-v02-engine-and-executors.md) · [raw JSON](runs/v0.1.0/analyze_v1-local.json) |
+| `op-0005` | 2026-12-29 22:06 | `ae59bd3` | L2 路由层 (`v0.1.0 -> v0.1.1`) | 收紧 `fast_path_debug` 规则修复误劫持，自动产出首份真实数据两版对比 | 已有实测 (`local_deterministic`, 路由 83.3% -> 100.0%) | [op-0005](operations/op-0005-route-fix-v010-to-v011.md) · [对比 v0.1.0 vs v0.1.1](comparisons/v0.1.0-vs-v0.1.1.md) |
+| `op-0006` | 2026-12-29 22:22 | *(本次提交)* | 工具层 & 宿主协同 (`engine-0.2.0 -> 0.2.1`) | 修复 `CQUPT-auto-cpp-train` 实战暴露的 `ISS-001`~`ISS-004` + 建立 `DEVLOG.md`/`ISSUES.md` + 新增 `polyglot_v1` 基准对比 | 已有实测 (`polyglot_v1` 三项识别率 0%/50%/0% -> 100%, 平均延迟 +14.9ms) | [op-0006](operations/op-0006-fix-iss001-to-iss004.md) · [ISSUES](ISSUES.md) · [DEVLOG](DEVLOG.md) · [对比 polyglot](comparisons/engine-0.2.0-vs-0.2.1-polyglot.md) |

@@ -13,6 +13,9 @@ METRICS_SPEC: list[tuple[str, str, bool, str]] = [
     ("pass_at_1_rate", "一次通过率 (Pass@1)", True, "pct"),
     ("gatekeeper_pass_rate", "质量闸门通过率", True, "pct"),
     ("referenced_files_valid_rate", "文件引用真实率", True, "pct"),
+    ("stack_detection_rate", "技术栈与主语言识别率", True, "pct"),
+    ("entrypoint_detection_rate", "代码入口识别率", True, "pct"),
+    ("code_context_nonempty_rate", "无查询词源码上下文覆盖率", True, "pct"),
     ("avg_retries", "平均重试次数", False, "num"),
     ("p50_latency_ms", "P50 端到端延迟 (ms)", False, "ms"),
     ("p95_latency_ms", "P95 端到端延迟 (ms)", False, "ms"),
@@ -68,8 +71,11 @@ def generate_comparison_markdown(
     run_a = json.loads(Path(run_a_path).read_text(encoding="utf-8"))
     run_b = json.loads(Path(run_b_path).read_text(encoding="utf-8"))
 
-    ver_a = run_a.get("tree_version", "A")
-    ver_b = run_b.get("tree_version", "B")
+    ver_a = f"engine-{run_a.get('engine_version', '0.2.0')}/tree-{run_a.get('tree_version', 'A')}"
+    ver_b = f"engine-{run_b.get('engine_version', '0.2.0')}/tree-{run_b.get('tree_version', 'B')}"
+    if run_a.get("engine_version") == run_b.get("engine_version") and run_a.get("tree_version") != run_b.get("tree_version"):
+        ver_a = run_a.get("tree_version", "A")
+        ver_b = run_b.get("tree_version", "B")
     sum_a = run_a.get("summary", {})
     sum_b = run_b.get("summary", {})
 

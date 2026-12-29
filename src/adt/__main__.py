@@ -16,11 +16,18 @@ from adt.executors.local_deterministic import LocalDeterministicExecutor
 from adt.executors.openai_compat import OpenAICompatExecutor
 
 
-def _build_executor(mode: str) -> NodeExecutor:
+def _build_executor(
+    mode: str,
+    handoff_mode: str = "step",
+    host_responses_path: str | None = None,
+) -> NodeExecutor:
     if mode == "local":
         return LocalDeterministicExecutor()
     if mode == "host":
-        return HostBridgeExecutor()
+        responses = {}
+        if host_responses_path:
+            responses = json.loads(Path(host_responses_path).read_text(encoding="utf-8"))
+        return HostBridgeExecutor(host_responses=responses, step_mode=(handoff_mode == "step"))
     if mode == "api":
         return OpenAICompatExecutor()
     raise ValueError(f"Unknown executor mode: {mode}")
@@ -36,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--repo", default=".", help="Target repository path (or 'none')")
     p_run.add_argument("--depth", default="medium", choices=["shallow", "medium", "deep"])
     p_run.add_argument("--executor", default="local", choices=["local", "host", "api"])
+    p_run.add_argument("--handoff-mode", default="step", choices=["step", "batch"], help="Host bridge mode")
+    p_run.add_argument("--host-responses", default=None, help="JSON file of completed host node responses for resume")
 
     p_bench = sub.add_parser("bench", help="Run immutable benchmark suite and persist raw JSON")
     p_bench.add_argument("--tree", default="config/tree.yaml", help="Path to tree YAML")
@@ -53,7 +62,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.cmd == "run":
-        engine = BehaviorTreeEngine.from_yaml(args.tree, executor=_build_executor(args.executor))
+        engine = BehaviorTreeEngine.from_yaml(
+            args.tree,
+            executor=_build_executor(args.executor, args.handoff_mode, args.host_responses),
+        )
         repo_path = None if args.repo.lower() == "none" else args.repo
         state = asyncio.run(engine.run({"user_goal": args.goal, "repo_path": repo_path, "depth": args.depth}))
         print(json.dumps(state.to_dict(), ensure_ascii=False, indent=2))

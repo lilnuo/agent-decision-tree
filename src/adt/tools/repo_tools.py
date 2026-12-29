@@ -1,33 +1,85 @@
-"""Deterministic repository inspection tools with zero LLM latency."""
+"""Deterministic repository inspection tools with zero LLM latency (multi-language)."""
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
 
-IGNORE_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".mypy_cache", ".pytest_cache"}
-MANIFEST_NAMES = {
-    "pyproject.toml",
-    "requirements.txt",
-    "setup.py",
-    "package.json",
-    "Cargo.toml",
-    "go.mod",
-    "Makefile",
-    "README.md",
+IGNORE_DIRS = {
+    ".git",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "node_modules",
+    ".mypy_cache",
+    ".pytest_cache",
+    "dist",
+    "build",
+    "target",
+    "vendor",
 }
-ENTRYPOINT_CANDIDATES = {
+
+MANIFEST_TO_LANG: dict[str, str] = {
+    "go.mod": "Go",
+    "pyproject.toml": "Python",
+    "requirements.txt": "Python",
+    "setup.py": "Python",
+    "package.json": "Node/JS",
+    "tsconfig.json": "TypeScript",
+    "Cargo.toml": "Rust",
+    "CMakeLists.txt": "C/C++",
+    "pom.xml": "Java",
+    "build.gradle": "Java",
+}
+
+MANIFEST_NAMES = set(MANIFEST_TO_LANG.keys()) | {"Makefile", "Dockerfile", "README.md"}
+
+EXT_TO_LANG: dict[str, str] = {
+    ".go": "Go",
+    ".py": "Python",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".js": "JavaScript",
+    ".jsx": "JavaScript",
+    ".rs": "Rust",
+    ".cpp": "C/C++",
+    ".cc": "C/C++",
+    ".cxx": "C/C++",
+    ".hpp": "C/C++",
+    ".c": "C/C++",
+    ".h": "C/C++",
+    ".java": "Java",
+    ".sql": "SQL",
+}
+
+CODE_ENTRYPOINT_NAMES = {
+    "main.go",
     "__main__.py",
     "main.py",
     "app.py",
     "cli.py",
+    "server.py",
+    "manage.py",
     "index.ts",
     "index.js",
-    "tree.yaml",
-    "README.md",
+    "main.rs",
+    "lib.rs",
+    "main.cpp",
+    "main.c",
 }
+
+DOC_OR_CONFIG_ENTRYPOINTS = {"tree.yaml", "README.md"}
+
+SYMBOL_PATTERNS = [
+    re.compile(r"^\s*(?:func|type)\s+[A-Za-z0-9_\(\)\*\s]+"),
+    re.compile(r"^\s*(?:async\s+def|def|class)\s+[A-Za-z0-9_]+"),
+    re.compile(r"^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface)\s+[A-Za-z0-9_]+"),
+    re.compile(r"^\s*(?:pub\s+)?(?:fn|struct|enum|trait)\s+[A-Za-z0-9_]+"),
+    re.compile(r"HandleFunc\(|http\.Handle|FastAPI\(|Flask\("),
+]
 
 
 def git_head_sha(repo_path: str | Path | None) -> str:
@@ -52,7 +104,7 @@ def git_head_sha(repo_path: str | Path | None) -> str:
     return "nogit"
 
 
-def list_dir(repo_path: str | Path, max_depth: int = 3, max_files: int = 120) -> dict[str, Any]:
+def list_dir(repo_path: str | Path, max_depth: int = 4, max_files: int = 240) -> dict[str, Any]:
     root = Path(repo_path).resolve()
     if not root.exists():
         return {"exists": False, "files": [], "dirs": [], "total_files": 0}
@@ -92,24 +144,72 @@ def list_dir(repo_path: str | Path, max_depth: int = 3, max_files: int = 120) ->
 
 
 def scan_manifests(repo_path: str | Path) -> dict[str, Any]:
-    listing = list_dir(repo_path, max_depth=3)
-    found = [f for f in listing["files"] if Path(f).name in MANIFEST_NAMES or f.endswith(".yaml")]
-    stack: list[str] = []
-    if any(f.endswith(".py") or Path(f).name == "pyproject.toml" for f in listing["files"]):
-        stack.append("Python")
-    if any(Path(f).name == "package.json" for f in listing["files"]):
-        stack.append("Node/JS")
-    if any(f.endswith(".yaml") or f.endswith(".yml") for f in listing["files"]):
-        stack.append("YAML-Config")
-    if any(f.endswith(".md") for f in listing["files"]):
-        stack.append("Markdown-Docs")
-    return {"manifests": found, "detected_stack": stack}
+    listing = list_dir(repo_path, max_depth=4, max_files=300)
+    files = listing["files"]
+    found_manifests = [f for f in files if Path(f).name in MANIFEST_NAMES or f.endswith((".yaml", ".yml"))]
+
+    lang_counts: dict[str, int] = {}
+    for rel in files:
+        lang = EXT_TO_LANG.get(Path(rel).suffix.lower())
+        if lang:
+            lang_counts[lang] = lang_counts.get(lang, 0) + 1
+
+    root_manifest_langs: set[str] = set()
+    for rel in found_manifests:
+        name = Path(rel).name
+        if name in MANIFEST_TO_LANG:
+            lang = MANIFEST_TO_LANG[name]
+            if "/" not in rel:
+                root_manifest_langs.add(lang)
+            if lang not in lang_counts:
+                lang_counts[lang] = 0
+
+    # Determine primary language by file count (tie-broken by root manifest presence)
+    primary_language: str | None = None
+    if lang_counts:
+        primary_language = max(
+            lang_counts.keys(),
+            key=lambda l: (lang_counts[l], 1 if l in root_manifest_langs else 0),
+        )
+
+    # Order detected_stack with primary/manifest languages first
+    detected_stack = sorted(
+        lang_counts.keys(),
+        key=lambda l: (1 if l == primary_language else 0, lang_counts[l], 1 if l in root_manifest_langs else 0),
+        reverse=True,
+    )
+    if any(f.endswith((".yaml", ".yml")) for f in files):
+        detected_stack.append("YAML-Config")
+    if any(f.endswith(".md") for f in files):
+        detected_stack.append("Markdown-Docs")
+
+    return {
+        "manifests": found_manifests,
+        "detected_stack": detected_stack,
+        "primary_language": primary_language,
+        "language_file_counts": lang_counts,
+    }
 
 
 def detect_entrypoints(repo_path: str | Path) -> dict[str, Any]:
-    listing = list_dir(repo_path, max_depth=4)
-    entrypoints = [f for f in listing["files"] if Path(f).name in ENTRYPOINT_CANDIDATES]
-    return {"entrypoints": entrypoints}
+    listing = list_dir(repo_path, max_depth=4, max_files=300)
+    code_entries: list[str] = []
+    doc_entries: list[str] = []
+    for rel in listing["files"]:
+        name = Path(rel).name
+        if name in CODE_ENTRYPOINT_NAMES:
+            code_entries.append(rel)
+        elif name in DOC_OR_CONFIG_ENTRYPOINTS:
+            doc_entries.append(rel)
+
+    # Prioritize shallower paths (e.g. main.go before tools/*/main.go)
+    code_entries.sort(key=lambda p: (p.count("/"), p))
+    doc_entries.sort(key=lambda p: (p.count("/"), p))
+    return {
+        "code_entrypoints": code_entries,
+        "doc_entrypoints": doc_entries,
+        "entrypoints": code_entries + doc_entries,
+    }
 
 
 def read_file_safe(repo_path: str | Path, rel_path: str, max_lines: int = 60) -> dict[str, Any]:
@@ -126,12 +226,85 @@ def read_file_safe(repo_path: str | Path, rel_path: str, max_lines: int = 60) ->
     }
 
 
-def search_code(repo_path: str | Path, query: str, max_hits: int = 10) -> dict[str, Any]:
+def read_entrypoints_bundle(
+    repo_path: str | Path,
+    candidate_paths: list[str] | None = None,
+    max_files: int = 3,
+    max_lines_per_file: int = 50,
+) -> dict[str, Any]:
+    """Reads top verified code entrypoints so downstream nodes always receive concrete source code."""
+    paths = list(candidate_paths or [])
+    if not paths:
+        ep = detect_entrypoints(repo_path)
+        paths = ep["code_entrypoints"] or ep["doc_entrypoints"]
+
+    files_out: list[dict[str, Any]] = []
+    source_files_read: list[str] = []
+    for rel in paths[:max_files]:
+        res = read_file_safe(repo_path, rel, max_lines=max_lines_per_file)
+        if res.get("exists"):
+            files_out.append(res)
+            if Path(rel).suffix.lower() in EXT_TO_LANG:
+                source_files_read.append(rel)
+
+    return {
+        "mode": "entrypoints_bundle",
+        "files": files_out,
+        "source_files_read": source_files_read,
+    }
+
+
+def extract_key_symbols(
+    repo_path: str | Path,
+    candidate_paths: list[str] | None = None,
+    max_files: int = 8,
+    max_hits: int = 25,
+) -> dict[str, Any]:
+    """Fallback structural symbol scan when no explicit search_query is supplied."""
     root = Path(repo_path).resolve()
-    if not query or not root.exists():
+    if not root.exists():
+        return {"mode": "key_symbols", "query": "", "hits": []}
+
+    listing = list_dir(root, max_depth=4, max_files=240)
+    code_files = [f for f in listing["files"] if Path(f).suffix.lower() in EXT_TO_LANG]
+
+    # Put candidate entrypoints first, then other non-test code files
+    ordered: list[str] = []
+    for p in candidate_paths or []:
+        if p in code_files and p not in ordered:
+            ordered.append(p)
+    for p in sorted(code_files, key=lambda x: (1 if "test" in x.lower() else 0, x.count("/"), x)):
+        if p not in ordered:
+            ordered.append(p)
+
+    hits: list[dict[str, Any]] = []
+    for rel in ordered[:max_files]:
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if any(pat.search(line) for pat in SYMBOL_PATTERNS):
+                hits.append({"path": rel, "line": lineno, "snippet": line.strip()[:120]})
+                if len(hits) >= max_hits:
+                    return {"mode": "key_symbols", "query": "", "hits": hits}
+    return {"mode": "key_symbols", "query": "", "hits": hits}
+
+
+def search_code(
+    repo_path: str | Path,
+    query: str,
+    max_hits: int = 12,
+    candidate_paths: list[str] | None = None,
+) -> dict[str, Any]:
+    root = Path(repo_path).resolve()
+    if not root.exists():
         return {"query": query, "hits": []}
+    if not query.strip():
+        return extract_key_symbols(root, candidate_paths=candidate_paths, max_hits=max_hits)
+
     needle = query.lower()
-    listing = list_dir(root, max_depth=4, max_files=200)
+    listing = list_dir(root, max_depth=4, max_files=240)
     hits: list[dict[str, Any]] = []
     for rel in listing["files"]:
         target = root / rel
@@ -160,10 +333,19 @@ def run_tool(tool_name: str, repo_path: str | Path | None, params: dict[str, Any
     if tool_name == "detect_entrypoints":
         return detect_entrypoints(repo_path)
     if tool_name == "search_code":
-        return search_code(repo_path, str(params.get("query", "")))
+        return search_code(
+            repo_path,
+            str(params.get("query", "")),
+            candidate_paths=params.get("candidate_paths"),
+        )
     if tool_name == "read_file":
-        rel = params.get("path") or "README.md"
-        return read_file_safe(repo_path, str(rel))
+        rel = params.get("path")
+        if rel:
+            res = read_file_safe(repo_path, str(rel))
+            if res.get("exists") and Path(str(rel)).suffix.lower() in EXT_TO_LANG:
+                res["source_files_read"] = [str(rel)]
+            return res
+        return read_entrypoints_bundle(repo_path, candidate_paths=params.get("candidate_paths"))
     if tool_name == "git_diff":
         return {"head_sha": git_head_sha(repo_path)}
     if tool_name == "run_tests":

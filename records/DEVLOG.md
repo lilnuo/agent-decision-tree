@@ -1,0 +1,49 @@
+# 开发日志（Development Log）
+
+> 按时间顺序记录 `agent-decision-tree` 从想法到可运行工程的每一步决策、踩坑与实战复盘。
+
+---
+
+## 2026-12-29
+
+### Phase 1：立项与架构收敛（`op-0001` ~ `op-0003`）
+- **起点**：目标定位为面向个人日常「代码工作 / 项目分析 / 深度学习」的决策树多智能体框架，并明确提出 **自我迭代（RSI）+ 迭代后说出不同并量化对比** 的核心诉求。
+- **调研与吸收**：对比了 GitHub 上的 `Agentic-Behavior-Trees`、`ReAcTree`、`AFlow`、`EvoAgentX`、`ADAS`、`Darwin Gödel Machine (DGM)` 与 `OpenEvolve`，吸收了 5 个关键工程设计：
+  1. 行为树控制原语（`sequence` / `parallel` / `fallback` / `decorator` + `Blackboard`）；
+  2. 版本档案树（`archive/`），保留有潜力的中间版本；
+  3. 经验库与只读评测基准（`benchmarks/`），防 Reward Hacking；
+  4. 控制变量分层迭代（`L1 节点 / L2 路由 / L3 拓扑`）；
+  5. 调用链速度护栏（规则前置 + 快路径短路 + 并行扇出 + 仓库缓存 + 延迟退化门禁）。
+- **立下留底铁律**：专门建立 `records/` 目录（`LEDGER.md` / `operations/` / `comparisons/` / `runs/`），规定**逢改必留底、两版必对比、无实测数据一律标 `N/A` 严禁硬编**。
+
+---
+
+### Phase 2：v0.2 脑子解耦引擎落地与首次真实对比（`op-0004` ~ `op-0005`）
+- **关键决策（脑子解耦，双模通吃）**：
+  - 讨论后明确：不能把系统绑死在某个弱鸡外部 API 上。因此引擎层只依赖 `NodeExecutor` 抽象协议，同时提供：
+    - `LocalDeterministicExecutor`（0 API 成本本地事实基线）
+    - `HostBridgeExecutor`（借力当前强模型宿主如 Antigravity / Cursor / Claude Code）
+    - `OpenAICompatExecutor`（随时可插独立 API / 本地 Ollama）
+- **环境踩坑与务实取舍**：
+  - 本机 Python 3.12 的 `pip` 因缺少系统证书链无法安装 `PyYAML`。没有硬折腾环境，而是顺手写了个内置 YAML 子集解析器作为 fallback（装了 PyYAML 自动优先用，没装 0 依赖照样跑），整个项目实现 **零外部依赖**。
+- **首次真实基准直接立功（`v0.1.0 -> v0.1.1`）**：
+  - 跑 `benchmarks/analyze_v1.json` 第一把就抓出 `v0.1.0` 的真 Bug：`bench-04` 题干含“失败”二字，被 `has_traceback or has_error_log` 误劫持进 `fast_path_debug`，路由准确率掉到 `83.3%`。
+  - 只改 L2 路由层 1 行条件升级至 `v0.1.1`，路由准确率回到 `100.0%`，缓存命中 `2 -> 3`，代价是 P50 延迟因不再误短路而从 `28.088 ms` 升至 `35.860 ms`（全部如实入账）。
+
+---
+
+### Phase 3：真实异构仓库（Go 项目）实战压测与 `v0.2.1` 修复（`op-0006`）
+- **实战目标**：拉取用户自己的真实 Go 项目 `lilnuo/CQUPT-auto-cpp-train`（27 个 `.go` 文件 + 1 个辅助 Python 脚本 `ocr/ocr_captcha.py`）用 `--executor host` 跑全链路深度分析。
+- **残酷但超值的收获**：只拿自己仓库测自己框架永远看不到盲区——异构 Go 项目 36 ms 就把 `engine-0.2.0` 的 **4 个真问题**（`ISS-001` ~ `ISS-004`）全照出来了：
+  1. `dep_scanner` 没认出 Go，反把项目认成了 Python；
+  2. `detect_entrypoints` 漏掉了 `main.go` 和 `server/main.go`；
+  3. 不传 `--search-query` 时 `code_reader` 吐出空搜索，交给宿主的交接包里没有真实源码；
+  4. `HostBridgeExecutor` 一次性把 3 个待接管节点全跑完，没有分步暂停接力机制。
+- **先留基线再修（拒绝先射箭再画靶）**：
+  - 先抽象出独立的 `tests/fixtures/mini_go_repo` 与只读基准 `benchmarks/polyglot_v1.json`，在**未改引擎代码前**先跑出 `engine-0.2.0` 的真实烂成绩（技术栈识别 `0.0%`、代码入口 `50.0%`、无查询词源码上下文 `0.0%`）存进 `records/runs/engine-0.2.0/`；
+  - 再一次性修完 `ISS-001` ~ `ISS-004` 升级为 `engine-0.2.1`，复跑两套只读基准 + 复测 `CQUPT-auto-cpp-train`：
+    - `polyglot_v1` 三项工具质量指标全部跃升至 **`100.0%`**；
+    - `analyze_v1` 回归测试路由与闸门保持 **`100.0%`**；
+    - 实测代价也清晰记录：`polyglot_v1` 平均本地耗时 `+14.855 ms`（`41.513 ms -> 56.368 ms`），`analyze_v1` 平均本地耗时 `+9.782 ms`（`31.313 ms -> 41.095 ms`），换来真实的源码读取与结构符号提取。
+- **下一步观察点**：
+  - 当前 `engine-0.2.1` 的核心工具链和宿主分步接力已经靠谱；下一阶段可以进入 `v0.3`：**自动 Reflector 复盘器 + Experience Log 经验库 + Evolver 提案生成**，或者扩展更多语言/实战场景基准集。

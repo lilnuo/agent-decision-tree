@@ -137,6 +137,57 @@ class TestAgentDecisionTree(unittest.TestCase):
             loaded = json.loads(run_a.read_text(encoding="utf-8"))
             self.assertEqual(loaded["benchmark_suite"], "analyze_v1")
 
+    def test_iss001_002_003_go_repo_stack_entrypoints_and_auto_context(self) -> None:
+        go_fixture = REPO_ROOT / "tests" / "fixtures" / "mini_go_repo"
+        engine = BehaviorTreeEngine.from_yaml(TREE_YAML, executor=LocalDeterministicExecutor())
+        state = asyncio.run(
+            engine.run(
+                {
+                    "user_goal": "对这个 Go 项目做深度架构分析并梳理核心入口",
+                    "repo_path": str(go_fixture),
+                    "depth": "deep",
+                }
+            )
+        )
+        dep = state.blackboard["dep_scanner"]
+        self.assertIn("Go", dep["scan_manifests"]["detected_stack"])
+        self.assertEqual(dep["scan_manifests"]["primary_language"], "Go")
+        self.assertIn("main.go", dep["detect_entrypoints"]["code_entrypoints"])
+        self.assertIn("server/main.go", dep["detect_entrypoints"]["code_entrypoints"])
+
+        cr_data = state.blackboard["code_reader"]["data"]
+        self.assertTrue(cr_data["source_files_read"])
+        self.assertGreater(cr_data["symbol_hits"], 0)
+        self.assertTrue(state.gatekeeper_passed)
+
+    def test_iss004_host_bridge_step_handoff_and_resume(self) -> None:
+        go_fixture = REPO_ROOT / "tests" / "fixtures" / "mini_go_repo"
+        # Step 1: pauses at repo_mapper (does NOT blindly march into code_reader / auditor)
+        e1 = BehaviorTreeEngine.from_yaml(TREE_YAML, executor=HostBridgeExecutor(step_mode=True))
+        s1 = asyncio.run(e1.run({"user_goal": "分析项目架构", "repo_path": str(go_fixture), "depth": "deep"}))
+        self.assertEqual(s1.paused_at_node, "repo_mapper")
+        self.assertNotIn("code_reader", s1.route_path)
+        self.assertNotIn("auditor", s1.route_path)
+
+        # Step 2: supply repo_mapper response -> advances and pauses at code_reader WITH repo_mapper in upstream_blackboard
+        responses = {
+            "repo_mapper": {
+                "summary": "Go CLI + HTTP server layout verified.",
+                "referenced_files": ["go.mod", "main.go", "server/main.go"],
+            }
+        }
+        e2 = BehaviorTreeEngine.from_yaml(
+            TREE_YAML, executor=HostBridgeExecutor(host_responses=responses, step_mode=True)
+        )
+        s2 = asyncio.run(e2.run({"user_goal": "分析项目架构", "repo_path": str(go_fixture), "depth": "deep"}))
+        self.assertEqual(s2.paused_at_node, "code_reader")
+        self.assertIsNotNone(s2.pending_handoff)
+        self.assertIn("repo_mapper", s2.pending_handoff["upstream_blackboard"])
+        # And code_reader handoff packet automatically includes real Go source code & key symbols!
+        facts = s2.pending_handoff["verified_tool_facts"]
+        self.assertTrue(facts["read_file"]["source_files_read"])
+        self.assertGreater(len(facts["search_code"]["hits"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
