@@ -1,0 +1,86 @@
+version: "0.1.0"
+name: "agent-decision-tree"
+description: "面向代码工作、项目分析与深度学习的可自我迭代决策树配置"
+
+settings:
+  max_retries_per_node: 2
+  trace_logging: true
+  evolution:
+    enabled: true
+    require_diff_report: true
+    require_benchmark_comparison: true
+    auto_promote: false # 初期由人工审阅对比报告后决定是否晋级
+
+root:
+  id: "root_router"
+  type: "router"
+  description: "识别用户意图并分配至对应主干（支持多主干串联）"
+  branches:
+    - condition: "intent in ['implement', 'refactor', 'fix_bug']"
+      target: "branch_build_fix"
+    - condition: "intent in ['understand_repo', 'trace_flow', 'audit_arch']"
+      target: "branch_analyze"
+    - condition: "intent in ['learn_concept', 'practice', 'summarize_notes']"
+      target: "branch_learn"
+
+branches:
+  branch_build_fix:
+    description: "代码工作主干"
+    nodes:
+      - id: "architect"
+        role: "架构师"
+        when: "task_complexity == 'high' or needs_design"
+        tools: ["read_file", "list_dir", "search_code"]
+      - id: "debugger"
+        role: "排错专家"
+        when: "intent == 'fix_bug'"
+        tools: ["read_file", "search_code", "run_tests", "git_diff"]
+      - id: "coder"
+        role: "编码手"
+        when: "needs_code_change"
+        tools: ["read_file", "edit_file", "write_file"]
+      - id: "reviewer"
+        role: "审查测试官"
+        when: "always"
+        tools: ["git_diff", "run_tests"]
+        gatekeeper: true
+
+  branch_analyze:
+    description: "项目分析主干"
+    nodes:
+      - id: "repo_mapper"
+        role: "仓库测绘员"
+        when: "always"
+        tools: ["list_dir", "read_file"]
+      - id: "code_reader"
+        role: "源码解剖师"
+        when: "depth in ['medium', 'deep']"
+        tools: ["search_code", "read_file"]
+      - id: "auditor"
+        role: "架构审计师"
+        when: "intent == 'audit_arch' or depth == 'deep'"
+        tools: ["search_code", "read_file"]
+
+  branch_learn:
+    description: "深度学习主干"
+    nodes:
+      - id: "tutor"
+        role: "原理导师"
+        when: "always"
+        tools: ["read_file"]
+      - id: "coach"
+        role: "实战陪练"
+        when: "wants_practice"
+        tools: ["run_tests"]
+      - id: "note_taker"
+        role: "笔记官"
+        when: "wants_notes"
+        tools: ["write_file"]
+
+gatekeeper:
+  id: "final_gatekeeper"
+  checks:
+    - "output_matches_user_goal"
+    - "code_references_are_verified"
+    - "tests_pass_if_code_changed"
+  on_fail: "retry_previous_node_with_feedback"
