@@ -10,10 +10,12 @@ from pathlib import Path
 from adt.engine.tree_engine import BehaviorTreeEngine
 from adt.evolution.benchmark import run_benchmark_suite
 from adt.evolution.comparator import generate_comparison_markdown
+from adt.evolution.evolver import run_evolution_cycle
 from adt.evolution.gateway_benchmark import (
     generate_gateway_comparison_markdown,
     run_gateway_benchmark_suite,
 )
+from adt.evolution.reflector import reflect_on_run
 from adt.executors.base import NodeExecutor
 from adt.executors.host_bridge import HostBridgeExecutor
 from adt.executors.local_deterministic import LocalDeterministicExecutor
@@ -91,6 +93,29 @@ def main(argv: list[str] | None = None) -> int:
     p_gw_cmp.add_argument("--run-b", required=True, help="Candidate gateway run JSON")
     p_gw_cmp.add_argument("--out", required=True, help="Output comparison Markdown path")
 
+    p_reflect = sub.add_parser(
+        "reflect",
+        help="Self-review a real benchmark run JSON and decide auto_iterate vs need_user_direction",
+    )
+    p_reflect.add_argument("--run", required=True, help="Run JSON to self-review")
+    p_reflect.add_argument("--baseline", default=None, help="Optional baseline run JSON for divergence check")
+    p_reflect.add_argument("--config", default=None, help="Target YAML config (tree.yaml or providers.yaml)")
+    p_reflect.add_argument("--experience", default="archive/experience_log.jsonl", help="Experience log JSONL path")
+
+    p_evolve = sub.add_parser(
+        "evolve",
+        help="Run self-review -> auto-iterate clear fixes or pause with direction options -> guardrail & Experience Log",
+    )
+    p_evolve.add_argument("--run", required=True, help="Base run JSON to evolve from")
+    p_evolve.add_argument("--config", required=True, help="Target YAML config (tree.yaml or providers.yaml)")
+    p_evolve.add_argument("--suite", required=True, help="Immutable benchmark suite JSON")
+    p_evolve.add_argument("--baseline", default=None, help="Optional prior baseline run JSON for divergence check")
+    p_evolve.add_argument("--choose", default=None, help="Explicit option_id chosen by user after direction pause")
+    p_evolve.add_argument("--out-dir", default="archive/experiments", help="Directory for candidate config & comparison")
+    p_evolve.add_argument("--experience", default="archive/experience_log.jsonl", help="Experience log JSONL path")
+    p_evolve.add_argument("--executor", default="local", choices=["local", "host", "api"])
+    p_evolve.add_argument("--apply", action="store_true", help="Apply promoted candidate back to live config")
+
     args = parser.parse_args(argv)
 
     if args.cmd == "run":
@@ -151,6 +176,33 @@ def main(argv: list[str] | None = None) -> int:
             output_md_path=args.out,
         )
         print(f"Wrote gateway comparison report to {Path(args.out)}")
+        return 0
+
+    if args.cmd == "reflect":
+        report = reflect_on_run(
+            run_path=args.run,
+            baseline_path=args.baseline,
+            config_path=args.config,
+            experience_log_path=args.experience,
+        )
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "evolve":
+        result = asyncio.run(
+            run_evolution_cycle(
+                run_path=args.run,
+                config_path=args.config,
+                benchmark_path=args.suite,
+                baseline_path=args.baseline,
+                chosen_option_id=args.choose,
+                out_dir=args.out_dir,
+                experience_log_path=args.experience,
+                executor=_build_executor(args.executor),
+                apply_live=args.apply,
+            )
+        )
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0
 
     return 1

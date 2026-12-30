@@ -108,6 +108,10 @@ PYTHONPATH=src python3 -m adt compare \
   --tree-a archive/v0.1.0/tree.yaml \
   --tree-b archive/v0.1.1/tree.yaml \
   --out records/comparisons/v0.1.0-vs-v0.1.1.md
+# 5. 离线自我迭代闭环（自审 -> 小偏差自动单层迭代 / 大分歧暂停给出方向选项）
+PYTHONPATH=src python3 -m adt reflect --run records/runs/v0.1.0/analyze_v1-local.json --config archive/v0.1.0/tree.yaml
+PYTHONPATH=src python3 -m adt evolve --run records/runs/v0.1.0/analyze_v1-local.json --config archive/v0.1.0/tree.yaml --suite benchmarks/analyze_v1.json
+PYTHONPATH=src python3 -m adt evolve --run records/runs/engine-0.2.4/gateway_v1-gated.json --baseline records/runs/engine-0.2.4/gateway_v1-naive.json --config config/providers.yaml --suite benchmarks/gateway_routing_v1.json
 ```
 
 ---
@@ -115,6 +119,7 @@ PYTHONPATH=src python3 -m adt compare \
 ## 演进路线图 (Roadmap)
 
 - [x] **v0.1 蓝图定型**：融合行为树原语、Archive 档案树、经验库、速度与可实现性工程方案
-- [x] **v0.2 最小可跑闭环 (MVP)**：零依赖纯 Python 行为树引擎 + 脑子解耦三适配（`local`/`host`/`api`）+ 只读基准集 + 首份真实数据对比（`v0.1.0 -> v0.1.1`）
-- [ ] **v0.3 自我迭代自动化**：实现 Reflector / Evolver 提案生成 + Experience Log 经验库自动读写
-- [ ] **v0.4 三主干贯通与实战深化**：补齐代码工作与深度学习主干工具链 + 宿主/API 真实语义对比实测
+- [x] **v0.2 最小可跑闭环 (MVP) + 多供应商网关**：零依赖纯 Python 行为树引擎（`local`/`host`/`api`）+ 多语言/前端工具链 + LLM 硬门槛网关路由 + 4 套只读基准集
+- [x] **v0.3 自我迭代自动化**：`Reflector` 自审分流（小偏差直推单层迭代 / 大分歧暂停给方向选项）+ `Experience Log` 经验库 + `Evolver` 退化护栏与 `adt reflect` / `adt evolve` CLI
+- [ ] **v0.4 代码工作主干与网关动态化**：补齐 `git_diff` / `run_tests` / `tests_pass_if_code_changed` 真闸门 + 网关滑动窗口遥测与质量熔断
+- [ ] **v1.0 实盘验收与日常顺手收口**：会话断点一键续跑 + 真实 API/宿主端到端闭环实测（消灭对比表 `N/A`）
