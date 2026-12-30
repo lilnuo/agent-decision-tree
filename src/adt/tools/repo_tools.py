@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -103,7 +104,54 @@ CODE_ENTRYPOINT_NAMES = {
 
 DOC_OR_CONFIG_ENTRYPOINTS = {"tree.yaml", "README.md"}
 
-AUX_DIR_PREFIXES = ("tools/", "scripts/", "examples/", "tests/", "test/", "benchmarks/", "fixtures/")
+AUX_DIR_PREFIXES = (
+    "tools/",
+    "scripts/",
+    "examples/",
+    "example/",
+    "tutorials/",
+    "tutorial/",
+    "demos/",
+    "demo/",
+    "samples/",
+    "sample/",
+    "docs/",
+    "doc/",
+    "docs_src/",
+    "website/",
+    "tests/",
+    "test/",
+    "e2e/",
+    "benchmarks/",
+    "benchmark/",
+    "fixtures/",
+)
+
+AUX_DIR_NAMES = {
+    "tools",
+    "scripts",
+    "examples",
+    "example",
+    "tutorials",
+    "tutorial",
+    "demos",
+    "demo",
+    "samples",
+    "sample",
+    "docs",
+    "doc",
+    "docs_src",
+    "website",
+    "tests",
+    "test",
+    "__tests__",
+    "e2e",
+    "benchmarks",
+    "benchmark",
+    "fixtures",
+}
+
+CORE_DIR_NAMES = {"src", "lib", "pkg", "core", "internal", "server", "app", "cmd"}
 
 BUNDLED_OR_GENERATED_PATTERNS = (
     "bundle.js",
@@ -150,7 +198,9 @@ def _is_secret_file(rel: str) -> bool:
 SYMBOL_PATTERNS = [
     re.compile(r"^\s*(?:func|type)\s+[A-Za-z0-9_\(\)\*\s]+"),
     re.compile(r"^\s*(?:async\s+def|def|class)\s+[A-Za-z0-9_]+"),
-    re.compile(r"^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface)\s+[A-Za-z0-9_]+"),
+    re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|enum)\s+[A-Za-z0-9_]+"),
+    re.compile(r"^\s*export\s+(?:const|let|var)\s+[A-Za-z0-9_]+\s*[=:]"),
+    re.compile(r"^\s*export\s+\{[^}]+\}\s+from\s+"),
     re.compile(r"^\s*(?:pub\s+)?(?:fn|struct|enum|trait)\s+[A-Za-z0-9_]+"),
     re.compile(r"HandleFunc\(|http\.Handle|FastAPI\(|Flask\("),
 ]
@@ -178,19 +228,32 @@ def git_head_sha(repo_path: str | Path | None) -> str:
     return "nogit"
 
 
+def _dir_walk_priority(dirname: str, repo_name: str) -> tuple[int, str]:
+    low = dirname.lower()
+    if _is_aux_dir_name(low):
+        return (2, low)
+    if low in CORE_DIR_NAMES or low == repo_name.lower() or low.replace("-", "_") == repo_name.lower().replace("-", "_"):
+        return (0, low)
+    return (1, low)
+
+
 def list_dir(repo_path: str | Path, max_depth: int = 4, max_files: int = 240) -> dict[str, Any]:
     root = Path(repo_path).resolve()
     if not root.exists():
         return {"exists": False, "files": [], "dirs": [], "total_files": 0}
 
+    repo_name = root.name
     files: list[str] = []
     dirs: list[str] = []
     for current, dirnames, filenames in os.walk(root):
         rel_cur = Path(current).relative_to(root)
         depth = 0 if str(rel_cur) == "." else len(rel_cur.parts)
-        # Skip ignored dirs AND hidden dot-directories (.cache, .chrome*, .vscode, .adt, etc.)
-        # so hidden caches/profiles never starve max_files before real source directories (ISS-012)
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORE_DIRS and not d.startswith("."))
+        # Skip ignored & hidden dot-dirs (ISS-012) AND prioritize core source dirs ahead of docs/examples/tests
+        # so large docs/docs_src/examples trees never starve max_files (ISS-017)
+        dirnames[:] = sorted(
+            (d for d in dirnames if d not in IGNORE_DIRS and not d.startswith(".")),
+            key=lambda d: _dir_walk_priority(d, repo_name),
+        )
         if depth > 0:
             dirs.append(rel_cur.as_posix())
         if depth >= max_depth:
@@ -285,9 +348,20 @@ def scan_manifests(repo_path: str | Path, listing: dict[str, Any] | None = None)
     }
 
 
+def _is_aux_dir_name(segment: str) -> bool:
+    low = segment.lower()
+    if low in AUX_DIR_NAMES:
+        return True
+    if low.endswith(("-tests", "_tests", "-test", "_test", "-examples", "_examples")):
+        return True
+    return False
+
+
 def _is_aux_path(rel: str) -> bool:
-    low = rel.lower()
-    return any(low.startswith(prefix) or f"/{prefix}" in low for prefix in AUX_DIR_PREFIXES)
+    parts = Path(rel).parts
+    # Check directory segments (all parts except the filename itself, unless rel ends with '/')
+    dir_parts = parts if rel.endswith("/") else parts[:-1]
+    return any(_is_aux_dir_name(seg) for seg in dir_parts)
 
 
 def _is_bundled_or_generated(rel: str) -> bool:
@@ -504,7 +578,7 @@ def search_code(
     return {"query": query, "hits": hits}
 
 
-ALLOWED_TEST_BINARIES = {"python", "python3", "pytest", "go", "cargo", "npm", "node"}
+ALLOWED_TEST_BINARIES = {"python", "python3", "pytest", "go", "cargo", "npm", "pnpm", "yarn", "bun", "node"}
 SHELL_META_CHARS = {";", "|", "&", "`", "$", ">", "<", "\n", "\r"}
 
 
@@ -594,11 +668,37 @@ def _prefers_pytest(root: Path) -> bool:
     return False
 
 
+def _detect_js_test_cmd(target_dir: Path) -> list[str] | None:
+    pkg_json = target_dir / "package.json"
+    if not pkg_json.is_file():
+        return None
+    try:
+        data = json.loads(pkg_json.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    if not isinstance(scripts, dict):
+        return None
+    test_script = str(scripts.get("test", "")).strip()
+    if not test_script or "no test specified" in test_script.lower():
+        return None
+    if (target_dir / "pnpm-lock.yaml").is_file() and shutil.which("pnpm"):
+        return ["pnpm", "test"]
+    if ((target_dir / "bun.lockb").is_file() or (target_dir / "bun.lock").is_file()) and shutil.which("bun"):
+        return ["bun", "test"]
+    if (target_dir / "yarn.lock").is_file() and shutil.which("yarn"):
+        return ["yarn", "test"]
+    return ["npm", "test"]
+
+
 def _detect_test_plan_in_dir(target_dir: Path) -> list[str] | None:
     if (target_dir / "go.mod").is_file():
         return ["go", "test", "./..."]
     if (target_dir / "Cargo.toml").is_file():
         return ["cargo", "test"]
+    js_cmd = _detect_js_test_cmd(target_dir)
+    if js_cmd is not None:
+        return js_cmd
     has_py_tests = (target_dir / "tests").is_dir() or any(target_dir.glob("test_*.py"))
     if has_py_tests:
         if _prefers_pytest(target_dir):

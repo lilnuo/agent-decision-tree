@@ -24,6 +24,10 @@
 | `ISS-014` | 2026-12-30 | 8 仓库全量压测（`adt` / `memory-vault` / `c-train`） | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc2` |
 | `ISS-015` | 2026-12-30 | 8 仓库全量压测（`cpp-train` / `memory-vault`） | 中 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc2` |
 | `ISS-016` | 2026-12-30 | 8 仓库全量压测（`CQUPT-auto-c-train` `.env`） | 中高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc2` |
+| `ISS-017` | 2026-12-30 | 外部开源压测（`fastapi/typer`、`honojs/hono`） | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc3` |
+| `ISS-018` | 2026-12-30 | 外部开源压测（`typer` / `hono` / `bubbletea`） | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc3` |
+| `ISS-019` | 2026-12-30 | 外部开源压测（`honojs/hono` TypeScript） | 中高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc3` |
+| `ISS-020` | 2026-12-30 | 外部开源压测（`honojs/hono` `package.json`） | 中 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc3` |
 
 ---
 
@@ -188,3 +192,31 @@
 - **复现现象**：在 `CQUPT-auto-c-train` 根目录发现真实 `.env`，原 `read_file_safe()` 与 `search_code()` 未阻止读取敏感密钥文件。
 - **修复方案**：新增 `_is_secret_file()` 黑名单（拦截 `.env`、`.env.*`、`*.pem`、`*.key`、`id_ed25519`、`credentials.json` 等，放行 `.env.example` 等模板），在 `read_file_safe()` 返回 `blocked: true, reason: "secret_file_redacted"` 并在 `search_code()` 跳过。
 - **验证结果**：新增单测 `test_iss016_secret_files_blocked_from_read_and_search` 通过。
+
+---
+
+### `ISS-017`：`list_dir()` 按字母序深度优先遍历导致 `docs/`/`docs_src/` 吃光 300 文件配额、饿死核心源码
+- **复现现象**：对 `fastapi/typer` 运行 `v0.5.0-rc2`，`docs/` 与 `docs_src/` 排在字母 `d` 吃满 `max_files=300` 截断上限，导致核心代码目录 `typer/` 完全未被扫到，`source_files_read` 读出 `["docs_src/.../main.py", "docs/js/custom.js", "docs/js/termynal.js"]`。
+- **修复方案**：在 `list_dir()` 中引入 `_dir_walk_priority()`，让 `src/`、`lib/`、`pkg/`、`core/` 及与仓库同名的核心目录优先遍历，将 `docs/`、`docs_src/`、`examples/`、`tutorials/`、`tests/` 排到最后。
+- **验证结果**：`fastapi/typer` 复测精准读出 **`["typer/__main__.py", "typer/cli.py", "typer/main.py"]`**，技术栈净化为 `["Python", "YAML-Config", "Markdown-Docs"]`，延迟 `108.4 ms -> 63.5 ms`（-41.4%）。
+
+---
+
+### `ISS-018`：辅助目录识别遗漏 `docs/`、`docs_src/`、`tutorials/` 与 `*-tests/`
+- **复现现象**：`honojs/hono` 读入了 `runtime-tests/workerd/index.ts`，`charmbracelet/bubbletea` 读入了 `tutorials/basics/main.go`。
+- **修复方案**：扩展 `AUX_DIR_NAMES` 覆盖文档/教程/示例/E2E 目录，并对 `-tests` / `_tests` / `-test` / `_test` / `-examples` 后缀目录名统一降权。
+- **验证结果**：`honojs/hono` 核心源码变为 **`["src/index.ts", "src/client/index.ts", "src/jsx/index.ts"]`**；`bubbletea` 变为 **`["clipboard.go", "color.go", "commands.go"]`**。
+
+---
+
+### `ISS-019`：现代 TypeScript 符号提取归零（`symbol_hits = 0`）
+- **复现现象**：对 `honojs/hono`（131 个 TS 文件）执行符号提取命中 0 条，漏掉 `export type`、`export const` 与 Barrel re-export `export { ... } from ...`。
+- **修复方案**：扩展 `SYMBOL_PATTERNS` 支持 `export type/enum`、`export const/let/var` 及 `export { ... } from` 导出声明。
+- **验证结果**：`honojs/hono` 符号命中 **`0 -> 12`**，新增单测 `test_iss019_typescript_export_const_type_and_barrel_symbols` 通过。
+
+---
+
+### `ISS-020`：`package.json` 测试脚本未纳入 `_detect_test_plan()`
+- **复现现象**：对 `honojs/hono`（含 `package.json` 与 `pnpm-lock.yaml`）探测单测计划返回 `null`。
+- **修复方案**：新增 `_detect_js_test_cmd()` 解析 `package.json` 的 `scripts.test`（忽略 `no test specified` 占位符），按 lockfile 与本机工具链选择 `pnpm` / `bun` / `yarn` / `npm test`，并纳入白名单。
+- **验证结果**：`honojs/hono` 复测精准识别 **`["pnpm", "test"]`**，新增单测 `test_iss020_package_json_test_script_detection` 通过。

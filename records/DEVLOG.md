@@ -132,3 +132,13 @@
   4. `CQUPT-auto-cpp-train` 双目录 `mac/go.mod` 单测漏探测、`memory-vault` 插件清单与 `mcp_server.py` 漏识别；
   5. 缺少 `.env` / 私钥防泄露读取护栏。
 - **一次性修完并复测**：升级 `v0.5.0-rc2` 后，8 仓库全量复测全数纠偏（`c-train` Go 识别 `2 -> 30`、延迟 `-33.2%`，`adt` 自测单测转绿、延迟 `-25.3%`，`cpp-train` `go test` 跑通），5 套基准全 **100.0%**，单测 **`38/38`** 通过。下一步可引入外部异构开源仓库（TS/Rust/pytest）继续压测。
+
+---
+
+### Phase 11：4 个外部主流开源仓库跨生态压测与 `v0.5.0-rc3` 加固（`op-0014`）
+- **跨生态盲区曝光**：浅克隆 `honojs/hono`（TypeScript）、`sharkdp/fd`（Rust）、`fastapi/typer`（Python）与 `charmbracelet/bubbletea`（Go 纯库）实测，`sharkdp/fd` 一次满分，其余 3 个暴露 4 个大仓库真问题（`ISS-017` ~ `ISS-020`）：
+  1. `fastapi/typer` 因 `docs_src/` 字母靠前吃满 300 槽导致核心 `typer/` 目录被饿死；
+  2. `hono` 的 `runtime-tests/` 与 `bubbletea` 的 `tutorials/` 抢占核心源码槽；
+  3. `hono` 131 个 TS 文件符号提取归零（漏 `export type/const/barrel`）；
+  4. `package.json` 的 `scripts.test` 未纳入单测计划探测。
+- **修完原地复测全过**：升级 `v0.5.0-rc3` 后，4 个外部仓库全部精准命中核心业务源码且分析延迟全线下降 **8.4% ~ 41.4%**，5 套只读基准全 **100.0%**，总单测 **`42/42`** 全绿。目前已具备与用户共同审阅并拍板是否封 `v1.0.0` 的工程底气。

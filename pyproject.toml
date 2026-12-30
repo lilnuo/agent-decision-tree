@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-decision-tree"
-version = "0.5.0rc2"
+version = "0.5.0rc3"
 description = "Lightweight, decoupled behavior-decision-tree multi-agent framework with self-iteration and no-fabrication comparison."
 readme = "README.md"
 requires-python = ">=3.10"
