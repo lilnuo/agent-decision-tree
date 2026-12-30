@@ -142,16 +142,21 @@ AUX_DIR_NAMES = {
     "doc",
     "docs_src",
     "website",
+    "site",
+    "blog",
+    "support",
     "tests",
     "test",
     "__tests__",
     "e2e",
     "benchmarks",
     "benchmark",
+    "bench",
+    "benches",
     "fixtures",
 }
 
-CORE_DIR_NAMES = {"src", "lib", "pkg", "core", "internal", "server", "app", "cmd"}
+CORE_DIR_NAMES = {"src", "lib", "pkg", "packages", "include", "core", "internal", "server", "app", "cmd"}
 
 BUNDLED_OR_GENERATED_PATTERNS = (
     "bundle.js",
@@ -202,6 +207,8 @@ SYMBOL_PATTERNS = [
     re.compile(r"^\s*export\s+(?:const|let|var)\s+[A-Za-z0-9_]+\s*[=:]"),
     re.compile(r"^\s*export\s+\{[^}]+\}\s+from\s+"),
     re.compile(r"^\s*(?:pub\s+)?(?:fn|struct|enum|trait)\s+[A-Za-z0-9_]+"),
+    re.compile(r"^\s*(?:public|protected)\s+(?:abstract\s+|final\s+|static\s+)*(?:class|interface|enum|record)\s+[A-Za-z0-9_]+"),
+    re.compile(r"^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct)\s+[A-Za-z0-9_]+"),
     re.compile(r"HandleFunc\(|http\.Handle|FastAPI\(|Flask\("),
 ]
 
@@ -237,7 +244,7 @@ def _dir_walk_priority(dirname: str, repo_name: str) -> tuple[int, str]:
     return (1, low)
 
 
-def list_dir(repo_path: str | Path, max_depth: int = 4, max_files: int = 240) -> dict[str, Any]:
+def list_dir(repo_path: str | Path, max_depth: int = 8, max_files: int = 300) -> dict[str, Any]:
     root = Path(repo_path).resolve()
     if not root.exists():
         return {"exists": False, "files": [], "dirs": [], "total_files": 0}
@@ -283,7 +290,7 @@ def list_dir(repo_path: str | Path, max_depth: int = 4, max_files: int = 240) ->
 
 
 def scan_manifests(repo_path: str | Path, listing: dict[str, Any] | None = None) -> dict[str, Any]:
-    listing = listing or list_dir(repo_path, max_depth=4, max_files=300)
+    listing = listing or list_dir(repo_path, max_depth=8, max_files=300)
     files = listing["files"]
     found_manifests = [
         f
@@ -310,10 +317,12 @@ def scan_manifests(repo_path: str | Path, listing: dict[str, Any] | None = None)
     root_manifest_langs: set[str] = set()
     for rel in found_manifests:
         name = Path(rel).name
-        if name in MANIFEST_TO_LANG:
+        if name in MANIFEST_TO_LANG and "/" not in rel:
             lang = MANIFEST_TO_LANG[name]
-            if "/" not in rel:
-                root_manifest_langs.add(lang)
+            root_manifest_langs.add(lang)
+            # Only seed a 0-count language from a root manifest when no equivalent language files exist (ISS-023)
+            if lang == "Node/JS" and ("TypeScript" in lang_counts or "JavaScript" in lang_counts):
+                continue
             if lang not in lang_counts:
                 lang_counts[lang] = 0
 
@@ -352,7 +361,9 @@ def _is_aux_dir_name(segment: str) -> bool:
     low = segment.lower()
     if low in AUX_DIR_NAMES:
         return True
-    if low.endswith(("-tests", "_tests", "-test", "_test", "-examples", "_examples")):
+    if low.endswith(("-tests", "_tests", "-test", "_test", "-examples", "_examples", "-bench", "_bench")):
+        return True
+    if low.startswith(("docs-", "docs_", "bench-", "bench_", "example-", "example_", "test-", "test_")):
         return True
     return False
 
@@ -369,8 +380,21 @@ def _is_bundled_or_generated(rel: str) -> bool:
     return any(name == pat or pat in name for pat in BUNDLED_OR_GENERATED_PATTERNS)
 
 
+def _matches_repo_name(rel: str, repo_name: str) -> bool:
+    norm_repo = repo_name.lower().replace("-", "").replace("_", "")
+    if len(norm_repo) < 2:
+        return False
+    p = Path(rel)
+    stem = p.stem.lower().replace("-", "").replace("_", "")
+    if stem == norm_repo:
+        return True
+    return any(part.lower().replace("-", "").replace("_", "") == norm_repo for part in p.parts[:-1])
+
+
 def detect_entrypoints(repo_path: str | Path, listing: dict[str, Any] | None = None) -> dict[str, Any]:
-    listing = listing or list_dir(repo_path, max_depth=4, max_files=300)
+    root = Path(repo_path).resolve()
+    repo_name = root.name
+    listing = listing or list_dir(repo_path, max_depth=8, max_files=300)
     code_entries: list[str] = []
     doc_entries: list[str] = []
     for rel in listing["files"]:
@@ -382,8 +406,16 @@ def detect_entrypoints(repo_path: str | Path, listing: dict[str, Any] | None = N
         elif name in DOC_OR_CONFIG_ENTRYPOINTS:
             doc_entries.append(rel)
 
-    # Prioritize core non-auxiliary paths first, then shallower paths (main.go -> server/main.go -> tools/*/main.go)
-    code_entries.sort(key=lambda p: (1 if _is_aux_path(p) else 0, p.count("/"), p))
+    # Prioritize core non-auxiliary paths first, preferring repo-named primary package (e.g. packages/zod/src/index.ts),
+    # then shallower paths (main.go -> server/main.go -> tools/*/main.go)
+    code_entries.sort(
+        key=lambda p: (
+            1 if _is_aux_path(p) else 0,
+            0 if _matches_repo_name(p, repo_name) else 1,
+            p.count("/"),
+            p,
+        )
+    )
     doc_entries.sort(key=lambda p: (1 if _is_aux_path(p) else 0, p.count("/"), p))
     return {
         "code_entrypoints": code_entries,
@@ -437,18 +469,29 @@ def read_entrypoints_bundle(
         ep = detect_entrypoints(repo_path, listing=listing)
         paths = ep["code_entrypoints"] or ep["doc_entrypoints"]
 
-    # Prefer handwritten core entrypoints first; demote auxiliary dirs, secret files, and bundled/minified artifacts
-    core_entries = [
+    # Prefer handwritten CODE entrypoints first (never let doc README.md files fill source slots ahead of real code!)
+    core_code_entries = [
         p
         for p in paths
-        if not _is_aux_path(p) and not _is_bundled_or_generated(p) and not _is_secret_file(p)
+        if Path(p).suffix.lower() in EXT_TO_LANG
+        and not _is_aux_path(p)
+        and not _is_bundled_or_generated(p)
+        and not _is_secret_file(p)
+    ]
+    core_doc_entries = [
+        p
+        for p in paths
+        if Path(p).suffix.lower() not in EXT_TO_LANG
+        and not _is_aux_path(p)
+        and not _is_bundled_or_generated(p)
+        and not _is_secret_file(p)
     ]
     aux_entries = [
         p
         for p in paths
         if _is_aux_path(p) and not _is_bundled_or_generated(p) and not _is_secret_file(p)
     ]
-    selected: list[str] = list(core_entries[:max_files])
+    selected: list[str] = list(core_code_entries[:max_files])
 
     if len(selected) < max_files and listing:
         core_sources = [
@@ -461,11 +504,14 @@ def read_entrypoints_bundle(
             and "test" not in Path(f).name.lower()
             and f not in selected
         ]
-        # Rank real programming modules above non-entrypoint markup/HTML dumps & __init__.py/_private helpers (ISS-014)
+        # Rank real programming modules above non-entrypoint markup/HTML dumps & __init__.py/_private helpers (ISS-014),
+        # and boost files matching the repository's own core package/class name (e.g. Gson.java, fmt.h, zod) (ISS-022)
+        repo_name = Path(repo_path).resolve().name
         core_sources.sort(
             key=lambda p: (
                 1 if EXT_TO_LANG.get(Path(p).suffix.lower()) in MARKUP_OR_STYLE_LANGS else 0,
                 1 if _is_boilerplate_or_private_source(p) else 0,
+                0 if _matches_repo_name(p, repo_name) else 1,
                 p.count("/"),
                 p,
             )
@@ -475,11 +521,11 @@ def read_entrypoints_bundle(
                 break
             selected.append(src)
 
-    for aux in aux_entries:
+    for fallback_path in core_doc_entries + aux_entries:
         if len(selected) >= max_files:
             break
-        if aux not in selected:
-            selected.append(aux)
+        if fallback_path not in selected:
+            selected.append(fallback_path)
 
     files_out: list[dict[str, Any]] = []
     source_files_read: list[str] = []
@@ -509,7 +555,7 @@ def extract_key_symbols(
     if not root.exists():
         return {"mode": "key_symbols", "query": "", "hits": []}
 
-    listing = listing or list_dir(root, max_depth=4, max_files=240)
+    listing = listing or list_dir(root, max_depth=8, max_files=300)
     code_files = [f for f in listing["files"] if Path(f).suffix.lower() in EXT_TO_LANG]
 
     # Put handwritten core candidate entrypoints first, demoting aux dirs, tests, and bundled/minified files
@@ -558,7 +604,7 @@ def search_code(
         return extract_key_symbols(root, candidate_paths=candidate_paths, max_hits=max_hits, listing=listing)
 
     needle = query.lower()
-    listing = listing or list_dir(root, max_depth=4, max_files=240)
+    listing = listing or list_dir(root, max_depth=8, max_files=300)
     hits: list[dict[str, Any]] = []
     for rel in listing["files"]:
         if _is_secret_file(rel):
@@ -578,7 +624,21 @@ def search_code(
     return {"query": query, "hits": hits}
 
 
-ALLOWED_TEST_BINARIES = {"python", "python3", "pytest", "go", "cargo", "npm", "pnpm", "yarn", "bun", "node"}
+ALLOWED_TEST_BINARIES = {
+    "python",
+    "python3",
+    "pytest",
+    "go",
+    "cargo",
+    "npm",
+    "pnpm",
+    "yarn",
+    "bun",
+    "node",
+    "mvn",
+    "gradle",
+    "ctest",
+}
 SHELL_META_CHARS = {";", "|", "&", "`", "$", ">", "<", "\n", "\r"}
 
 
@@ -696,6 +756,12 @@ def _detect_test_plan_in_dir(target_dir: Path) -> list[str] | None:
         return ["go", "test", "./..."]
     if (target_dir / "Cargo.toml").is_file():
         return ["cargo", "test"]
+    if (target_dir / "pom.xml").is_file():
+        return ["mvn", "test"]
+    if (target_dir / "build.gradle").is_file() or (target_dir / "build.gradle.kts").is_file():
+        return ["gradle", "test"]
+    if (target_dir / "CMakeLists.txt").is_file():
+        return ["ctest", "--output-on-failure"]
     js_cmd = _detect_js_test_cmd(target_dir)
     if js_cmd is not None:
         return js_cmd

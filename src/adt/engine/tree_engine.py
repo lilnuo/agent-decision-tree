@@ -120,7 +120,7 @@ class BehaviorTreeEngine:
             hit = self.repo_cache.get(str(repo_path), head_sha, "__list_dir__")
             if hit is not None:
                 return hit
-        listing = list_dir(repo_path, max_depth=4, max_files=300)
+        listing = list_dir(repo_path, max_depth=8, max_files=300)
         if enable_cache:
             self.repo_cache.set(str(repo_path), head_sha, "__list_dir__", listing)
         return listing

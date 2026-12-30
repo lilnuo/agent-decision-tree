@@ -142,3 +142,9 @@
   3. `hono` 131 个 TS 文件符号提取归零（漏 `export type/const/barrel`）；
   4. `package.json` 的 `scripts.test` 未纳入单测计划探测。
 - **修完原地复测全过**：升级 `v0.5.0-rc3` 后，4 个外部仓库全部精准命中核心业务源码且分析延迟全线下降 **8.4% ~ 41.4%**，5 套只读基准全 **100.0%**，总单测 **`42/42`** 全绿。目前已具备与用户共同审阅并拍板是否封 `v1.0.0` 的工程底气。
+
+---
+
+### Phase 12：4 个极端异构开源仓库压测与 `v0.5.0-rc4` 收口（`op-0015`）
+- **专打死穴补齐基数**：拉取 `google/gson`（Java 7 层深目录）、`fmtlib/fmt`（C++ CMake）、`colinhacks/zod`（TS `packages/*` Monorepo）与 `modelcontextprotocol/servers`（TS+Py 混合仓），当场炸出 `ISS-021` ~ `ISS-023`（`max_depth=4` 把 Java 截瞎、纯库项目多 `README.md` 占满源码槽、`packages/bench` 与 `packages/docs-v3` 抢槽、`support/build.gradle` 污染技术栈）。
+- **修完原地复测全绿**：`google/gson` Java 识别 `2 -> 79` 并读出核心源码、`colinhacks/zod` 精准锁定 `packages/zod/src/index.ts`、`fmtlib/fmt` 读满 3 份核心 C++ 文件并识别 `ctest`。累计 **16 个跨 8 大生态真实仓库** 全部过关，总单测 **`45/45`**，5 套基准全 **100.0%**。静态工具层压测正式收口，可平稳转入 `ROADMAP_v1.0.md` 的端到端阶段（M1/M2）。

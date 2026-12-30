@@ -28,6 +28,9 @@
 | `ISS-018` | 2026-12-30 | 外部开源压测（`typer` / `hono` / `bubbletea`） | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc3` |
 | `ISS-019` | 2026-12-30 | 外部开源压测（`honojs/hono` TypeScript） | 中高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc3` |
 | `ISS-020` | 2026-12-30 | 外部开源压测（`honojs/hono` `package.json`） | 中 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc3` |
+| `ISS-021` | 2026-12-30 | 极端异构压测（`google/gson` Java 深目录） | 高 | `repo_tools.py` + `tree_engine.py` | 已修复并验证 | `engine-0.5.0-rc4` |
+| `ISS-022` | 2026-12-30 | 极端异构压测（`colinhacks/zod` `packages/*`） | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc4` |
+| `ISS-023` | 2026-12-30 | 极端异构压测（`fmtlib/fmt` C++ CMake） | 中 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc4` |
 
 ---
 
@@ -220,3 +223,24 @@
 - **复现现象**：对 `honojs/hono`（含 `package.json` 与 `pnpm-lock.yaml`）探测单测计划返回 `null`。
 - **修复方案**：新增 `_detect_js_test_cmd()` 解析 `package.json` 的 `scripts.test`（忽略 `no test specified` 占位符），按 lockfile 与本机工具链选择 `pnpm` / `bun` / `yarn` / `npm test`，并纳入白名单。
 - **验证结果**：`honojs/hono` 复测精准识别 **`["pnpm", "test"]`**，新增单测 `test_iss020_package_json_test_script_detection` 通过。
+
+---
+
+### `ISS-021`：Java/JVM 深层包目录被 `max_depth=4` 截瞎，且纯库项目多 `README.md` 占满源码读取槽
+- **复现现象**：对 `google/gson`（`gson/src/main/java/com/google/gson/*.java`）运行 `v0.5.0-rc3`，仅扫出 2 个 Java 文件，`source_files_read = []`、`symbol_hits = 0`、`test_plan = null`；放宽深度后，根目录与子模块的多份 `README.md` 又先占满 3 个读取槽，导致仍未读入 `.java` 源码。
+- **修复方案**：将默认 `max_depth` 由 `4` 提升至 `8`；`read_entrypoints_bundle()` 严格让代码入口与核心源码优先于文档 `README.md`；补齐 Java 类/接口/record 与 C++ class/struct 符号正则，以及 `pom.xml` (`mvn test`) / `build.gradle` (`gradle test`) 探测。
+- **验证结果**：`google/gson` Java 文件识别 `2 -> 79`，`source_files_read` 读出 3 份核心 `.java` 源码，`symbol_hits` `0 -> 7`，单测计划 `["mvn", "test"]`。
+
+---
+
+### `ISS-022`：`packages/*` Monorepo 中 `bench/` 与 `docs-*` 子包抢占核心源码槽
+- **复现现象**：对 `colinhacks/zod` 运行 `v0.5.0-rc3`，前 3 源码槽被 `packages/bench/index.ts` 与 `packages/docs-v3/index.html` 抢光，真正的 `packages/zod/src/index.ts` 排到第 7 位。
+- **修复方案**：`AUX_DIR_NAMES` 补齐 `bench`/`benches`/`support`/`site`/`blog`，增加 `docs-*` / `bench-*` / `example-*` / `test-*` 前缀降权；`CORE_DIR_NAMES` 补齐 `packages`/`include`；入口与源码排序优先匹配与仓库同名的核心包（`_matches_repo_name`）。
+- **验证结果**：`colinhacks/zod` 核心源码逆转为 **`["packages/zod/src/index.ts", "packages/zod/src/locales/index.ts", "packages/zod/src/mini/index.ts"]`**。
+
+---
+
+### `ISS-023`：非根目录辅助清单污染技术栈（如 `support/build.gradle` 注入 0 文件 Java）且缺 CMake `ctest` 探测
+- **复现现象**：对 `fmtlib/fmt` 运行 `v0.5.0-rc3`，`support/build.gradle` 把 `Java: 0` 混进 `detected_stack`，且 `CMakeLists.txt` 未探测出 `ctest`。
+- **修复方案**：`scan_manifests()` 仅允许根目录清单补 0 文件语言（并在已有 TS/JS 文件时不重复注 `Node/JS: 0`）；`_detect_test_plan_in_dir()` 新增 `CMakeLists.txt -> ["ctest", "--output-on-failure"]`。
+- **验证结果**：`fmtlib/fmt` 技术栈净化为 `["C/C++", "YAML-Config", "Markdown-Docs"]`，核心源码读满 3 份（`src/fmt.cc`、`include/fmt/args.h`、`include/fmt/base.h`），单测命中 `ctest`。
