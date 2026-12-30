@@ -6,6 +6,12 @@ circuit_breaker:
   failure_threshold: 2
   cooldown_seconds: 60
 
+telemetry:
+  window_size: 20
+  min_latency_samples: 3
+  min_quality_samples: 3
+  max_gatekeeper_fail_rate: 0.40
+
 tier_default_policies:
   fast: "interactive_fast"
   balanced: "interactive_balanced"

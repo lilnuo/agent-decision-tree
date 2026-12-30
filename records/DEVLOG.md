@@ -100,3 +100,14 @@
   - 对历史 `v0.1.0` 运行数据执行 `adt evolve`，引擎全自动抓出 `bench-04` 误劫持并自动产出 `0.1.0-exp-0001`（路由准确率 `83.3% -> 100.0%`，P95 `-7.4%`，`promote_candidate`），自动入账 `archive/experience_log.jsonl`；
   - 对 `gateway_v1-gated` vs `gateway_v1-naive` 执行 `adt evolve`，准确识别多目标权衡并干净暂停吐出 3 条可选方向；
   - 四套只读基准全 100% 回归通过，总单测增至 `23/23`。
+
+---
+
+### Phase 8：`v0.4.0` 代码主干真闸门、网关动态遥测与 `ISS-010`~`ISS-011` 修复（`op-0011`）
+- **补齐两处硬伤**：
+  1. 堵死此前挂羊头卖狗肉的 `tests_pass_if_code_changed`（[gatekeeper.py](../src/adt/engine/gatekeeper.py)），在 [repo_tools.py](../src/adt/tools/repo_tools.py) 落地真实 `git_diff_summary()` 与白名单/防递归的 `run_tests_safe()`，并新增只读基准 `benchmarks/build_fix_v1.json`（含正向通过与负向强制拦截用例）；
+  2. 新增 `ProviderTelemetryStore`（[telemetry.py](../src/adt/gateway/telemetry.py)），支持滑动窗口实测 P90 动态覆盖静态 `providers.yaml` 配置（可 JSONL 持久化），并与 `BehaviorTreeEngine` 的 `gatekeeper` 质检结果打通，供应商幻觉/格式失败率超标自动触发质量熔断。
+- **实战再挖出 2 个真 Bug 并当场修完**：
+  - `ISS-010`：节点 `use_cache: true` 在 `gatekeeper` 校验前就写进 `RepoCache`，导致质检失败重试时复读脏缓存；已补 `invalidate_agent_nodes()` 解决；
+  - `ISS-011`：`build_fix_v1` 首跑抓出 `infer_signals()` 漏识别“修复/修改/bug”且被名词“项目”抢占“实现”意图（首跑路由仅 `50.0%`）；调整动词优先后 `build_fix_v1` 路由与单测拦截全部升至 **`100.0%`**。
+- **全量验收**：5 套只读基准全部 **100.0%**，既有 3 套本地分析基准延迟均略有下降（-5.4% ~ -8.7%），总单测 **`29/29`** 通过。下一步（最终轮 `v1.0` 收口范围）暂不急于定版，待与用户讨论后决策。

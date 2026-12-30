@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -409,6 +411,218 @@ def search_code(
     return {"query": query, "hits": hits}
 
 
+ALLOWED_TEST_BINARIES = {"python", "python3", "pytest", "go", "cargo", "npm", "node"}
+SHELL_META_CHARS = {";", "|", "&", "`", "$", ">", "<", "\n", "\r"}
+
+
+def git_diff_summary(repo_path: str | Path, max_diff_lines: int = 120) -> dict[str, Any]:
+    """Deterministic git working-tree & diff summary with safe fallback for non-git dirs."""
+    root = Path(repo_path).resolve()
+    head_sha = git_head_sha(root)
+    if head_sha in ("norepo", "missing", "nogit"):
+        return {
+            "is_git_repo": False,
+            "head_sha": head_sha,
+            "changed_files": [],
+            "has_code_changes": False,
+            "diff_stat": "",
+            "diff_excerpt": "",
+        }
+    try:
+        st = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        changed: list[str] = []
+        for raw_line in st.stdout.splitlines():
+            if len(raw_line) >= 4:
+                path_part = raw_line[3:].strip()
+                if " -> " in path_part:
+                    path_part = path_part.split(" -> ", 1)[1].strip()
+                if path_part:
+                    changed.append(path_part)
+
+        stat_proc = subprocess.run(
+            ["git", "diff", "--stat"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        diff_proc = subprocess.run(
+            ["git", "diff", "--unified=2"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        diff_lines = diff_proc.stdout.splitlines()
+        has_code = any(Path(p).suffix.lower() in EXT_TO_LANG for p in changed)
+        return {
+            "is_git_repo": True,
+            "head_sha": head_sha,
+            "changed_files": changed,
+            "has_code_changes": has_code,
+            "diff_stat": stat_proc.stdout.strip(),
+            "diff_excerpt": "\n".join(diff_lines[:max_diff_lines]),
+            "diff_truncated": len(diff_lines) > max_diff_lines,
+        }
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {
+            "is_git_repo": True,
+            "head_sha": head_sha,
+            "changed_files": [],
+            "has_code_changes": False,
+            "diff_stat": "",
+            "diff_excerpt": "",
+            "error": str(exc),
+        }
+
+
+def _detect_default_test_cmd(root: Path) -> list[str] | None:
+    if (root / "go.mod").is_file():
+        return ["go", "test", "./..."]
+    if (root / "tests").is_dir():
+        return [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"]
+    if any(root.glob("test_*.py")):
+        return [sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py", "-v"]
+    return None
+
+
+def _is_safe_test_cmd(cmd: list[str]) -> bool:
+    if not cmd:
+        return False
+    exe_name = Path(cmd[0]).name.lower()
+    if exe_name.startswith("python"):
+        exe_name = "python3"
+    if exe_name not in ALLOWED_TEST_BINARIES:
+        return False
+    for tok in cmd:
+        if any(ch in tok for ch in SHELL_META_CHARS):
+            return False
+    return True
+
+
+def run_tests_safe(
+    repo_path: str | Path,
+    test_cmd: list[str] | None = None,
+    timeout_s: float = 15.0,
+) -> dict[str, Any]:
+    """
+    Controlled, shell-free test runner with recursion guard and allowlisted binaries.
+    Returns passed=None when tests were not executed (never fabricates True).
+    """
+    if os.environ.get("ADT_INSIDE_RUN_TESTS") == "1":
+        return {
+            "executed": False,
+            "passed": None,
+            "returncode": None,
+            "command": [],
+            "duration_ms": 0.0,
+            "reason": "nested_test_guard",
+            "stdout_tail": "",
+            "stderr_tail": "",
+        }
+
+    root = Path(repo_path).resolve()
+    if not root.exists():
+        return {
+            "executed": False,
+            "passed": None,
+            "returncode": None,
+            "command": [],
+            "duration_ms": 0.0,
+            "reason": "repo_missing",
+            "stdout_tail": "",
+            "stderr_tail": "",
+        }
+
+    cmd = list(test_cmd) if test_cmd else _detect_default_test_cmd(root)
+    if not cmd:
+        return {
+            "executed": False,
+            "passed": None,
+            "returncode": None,
+            "command": [],
+            "duration_ms": 0.0,
+            "reason": "no_test_suite_detected",
+            "stdout_tail": "",
+            "stderr_tail": "",
+        }
+
+    if not _is_safe_test_cmd(cmd):
+        return {
+            "executed": False,
+            "passed": False,
+            "returncode": None,
+            "command": cmd,
+            "duration_ms": 0.0,
+            "reason": "disallowed_command",
+            "stdout_tail": "",
+            "stderr_tail": f"Disallowed test command: {cmd}",
+        }
+
+    env = dict(os.environ)
+    env["ADT_INSIDE_RUN_TESTS"] = "1"
+    if (root / "src").is_dir():
+        prev_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{root / 'src'}:{prev_pp}" if prev_pp else str(root / "src")
+
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        passed = proc.returncode == 0
+        return {
+            "executed": True,
+            "passed": passed,
+            "returncode": proc.returncode,
+            "command": cmd,
+            "duration_ms": elapsed_ms,
+            "reason": "ok" if passed else "test_failed",
+            "stdout_tail": "\n".join(proc.stdout.splitlines()[-20:]),
+            "stderr_tail": "\n".join(proc.stderr.splitlines()[-20:]),
+        }
+    except subprocess.TimeoutExpired:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        return {
+            "executed": True,
+            "passed": False,
+            "returncode": None,
+            "command": cmd,
+            "duration_ms": elapsed_ms,
+            "reason": "timeout",
+            "stdout_tail": "",
+            "stderr_tail": f"Test command timed out after {timeout_s}s",
+        }
+    except OSError as exc:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        return {
+            "executed": False,
+            "passed": False,
+            "returncode": None,
+            "command": cmd,
+            "duration_ms": elapsed_ms,
+            "reason": "exec_error",
+            "stdout_tail": "",
+            "stderr_tail": str(exc),
+        }
+
+
 def run_tool(tool_name: str, repo_path: str | Path | None, params: dict[str, Any] | None = None) -> dict[str, Any]:
     params = params or {}
     if not repo_path:
@@ -440,7 +654,20 @@ def run_tool(tool_name: str, repo_path: str | Path | None, params: dict[str, Any
             listing=cached_listing,
         )
     if tool_name == "git_diff":
-        return {"head_sha": git_head_sha(repo_path)}
+        return git_diff_summary(repo_path)
     if tool_name == "run_tests":
-        return {"tool": "run_tests", "note": "deferred_to_sandbox"}
+        if params.get("enable_test_runner") or params.get("code_changed") or params.get("test_cmd"):
+            return run_tests_safe(
+                repo_path,
+                test_cmd=params.get("test_cmd"),
+                timeout_s=float(params.get("test_timeout_s", 15.0)),
+            )
+        return {
+            "executed": False,
+            "passed": None,
+            "returncode": None,
+            "command": [],
+            "duration_ms": 0.0,
+            "reason": "no_code_change_or_runner_disabled",
+        }
     return {"tool": tool_name, "unsupported": True}

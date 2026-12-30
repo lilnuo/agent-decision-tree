@@ -1,0 +1,47 @@
+{
+  "suite_id": "build_fix_v1",
+  "readonly": true,
+  "description": "代码工作主干 (branch_build_fix) 与真实 tests_pass_if_code_changed 质量闸门只读基准集",
+  "tasks": [
+    {
+      "task_id": "bf-01-implement-and-tests-pass",
+      "user_goal": "在项目中实现新的加法逻辑并运行单测验证通过",
+      "repo_path": "tests/fixtures/mini_py_pass_repo",
+      "code_changed": true,
+      "enable_test_runner": true,
+      "expected_route_target": "branch_build_fix",
+      "expect_gatekeeper_passed": true,
+      "expect_test_gate": true
+    },
+    {
+      "task_id": "bf-02-fix-bug-but-tests-fail-must-block",
+      "user_goal": "修改 calc.py 修复加法计算问题并提交",
+      "repo_path": "tests/fixtures/mini_py_fail_repo",
+      "code_changed": true,
+      "enable_test_runner": true,
+      "expected_route_target": "branch_build_fix",
+      "expect_gatekeeper_passed": false,
+      "expect_test_gate": true
+    },
+    {
+      "task_id": "bf-03-refactor-with-design-and-green-tests",
+      "user_goal": "重构加法模块设计方案并实现，跑单测确保无回归",
+      "repo_path": "tests/fixtures/mini_py_pass_repo",
+      "task_complexity": "high",
+      "code_changed": true,
+      "enable_test_runner": true,
+      "expected_route_target": "branch_build_fix",
+      "expect_gatekeeper_passed": true,
+      "expect_test_gate": true
+    },
+    {
+      "task_id": "bf-04-traceback-fast-path-debug",
+      "user_goal": "Traceback (most recent call last): AssertionError: -1 != 5",
+      "repo_path": "tests/fixtures/mini_py_fail_repo",
+      "code_changed": false,
+      "enable_test_runner": true,
+      "expected_route_target": "fast_path_debug",
+      "expect_gatekeeper_passed": true
+    }
+  ]
+}

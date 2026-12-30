@@ -1,4 +1,4 @@
-"""Deterministic gatekeeper: zero-LLM hard verification of outputs and file references."""
+"""Deterministic gatekeeper: zero-LLM hard verification of outputs, file references, and tests on code changes."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from adt.engine.state import TaskState
+from adt.tools.repo_tools import run_tests_safe
 
 
 def run_deterministic_gatekeeper(state: TaskState, checks: list[str]) -> tuple[bool, list[str], float | None]:
@@ -40,5 +41,29 @@ def run_deterministic_gatekeeper(state: TaskState, checks: list[str]) -> tuple[b
                 else:
                     issues.append(f"referenced_files_exist: missing path '{rel}'")
             valid_rate = round(valid / len(all_refs), 4)
+
+    if "tests_pass_if_code_changed" in checks:
+        code_changed = bool(state.blackboard.get("code_changed"))
+        if not code_changed and state.blackboard.get("enforce_git_diff_tests"):
+            latest_diff = state.blackboard.get("latest_git_diff")
+            if isinstance(latest_diff, dict) and latest_diff.get("has_code_changes"):
+                code_changed = True
+
+        if code_changed:
+            test_res: dict[str, Any] | None = state.blackboard.get("latest_run_tests")
+            if (not isinstance(test_res, dict) or not test_res.get("executed")) and state.repo_path:
+                test_res = run_tests_safe(
+                    state.repo_path,
+                    test_cmd=state.blackboard.get("test_cmd"),
+                )
+                state.blackboard["latest_run_tests"] = test_res
+
+            if not isinstance(test_res, dict) or not test_res.get("executed"):
+                reason = test_res.get("reason", "not_executed") if isinstance(test_res, dict) else "not_executed"
+                issues.append(f"tests_pass_if_code_changed: code changed but tests did not run ({reason})")
+            elif test_res.get("passed") is not True:
+                rc = test_res.get("returncode")
+                reason = test_res.get("reason", "failed")
+                issues.append(f"tests_pass_if_code_changed: tests failed (reason={reason}, returncode={rc})")
 
     return (len(issues) == 0), issues, valid_rate

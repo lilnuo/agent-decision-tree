@@ -37,16 +37,18 @@ def infer_signals(task_input: dict[str, Any]) -> dict[str, Any]:
     ctx.setdefault("wants_notes", any(tok in goal for tok in ("笔记", "总结", "归档", "notes")))
 
     if "intent" not in ctx or not ctx["intent"]:
-        if ctx["has_traceback"] or any(tok in goal for tok in ("修bug", "排错", "fix", "debug")):
+        if ctx["has_traceback"] or any(tok in low for tok in ("修bug", "修复", "排错", "fix", "debug", "bug")):
             ctx["intent"] = "fix_bug"
-        elif any(tok in goal for tok in ("审计", "隐患", "技术债", "audit")):
-            ctx["intent"] = "audit_arch"
-        elif any(tok in goal for tok in ("调用链", "源码", "精读", "trace")):
-            ctx["intent"] = "trace_flow"
-        elif any(tok in goal for tok in ("分析", "项目", "结构", "仓库", "repo", "analyze")):
-            ctx["intent"] = "understand_repo"
-        elif any(tok in goal for tok in ("实现", "重构", "开发", "implement", "refactor")):
+        elif any(tok in low for tok in ("重构", "refactor")):
+            ctx["intent"] = "refactor"
+        elif any(tok in low for tok in ("实现", "修改", "改代码", "写代码", "开发", "implement")):
             ctx["intent"] = "implement"
+        elif any(tok in low for tok in ("审计", "隐患", "技术债", "audit")):
+            ctx["intent"] = "audit_arch"
+        elif any(tok in low for tok in ("调用链", "源码", "精读", "trace")):
+            ctx["intent"] = "trace_flow"
+        elif any(tok in low for tok in ("分析", "项目", "结构", "仓库", "repo", "analyze")):
+            ctx["intent"] = "understand_repo"
         else:
             ctx["intent"] = "learn_concept"
     return ctx
@@ -232,6 +234,12 @@ class BehaviorTreeEngine:
         if not has_presupplied:
             tool_params = dict(ctx.get("tool_params") or {})
             tool_params["cached_listing"] = state.blackboard.get("__cached_listing__")
+            if ctx.get("code_changed"):
+                tool_params.setdefault("code_changed", True)
+            if ctx.get("enable_test_runner"):
+                tool_params.setdefault("enable_test_runner", True)
+            if ctx.get("test_cmd"):
+                tool_params.setdefault("test_cmd", ctx["test_cmd"])
             if ctx.get("target_files") and "path" not in tool_params:
                 tool_params["path"] = ctx["target_files"][0]
             if ctx.get("search_query") and "query" not in tool_params:
@@ -247,7 +255,12 @@ class BehaviorTreeEngine:
                         tool_params["candidate_paths"] = list(candidates)
 
             for tool_name in node_cfg.get("tools", []):
-                tool_facts[tool_name] = await asyncio.to_thread(run_tool, tool_name, repo_path, tool_params)
+                res_tool = await asyncio.to_thread(run_tool, tool_name, repo_path, tool_params)
+                tool_facts[tool_name] = res_tool
+                if tool_name == "run_tests" and isinstance(res_tool, dict):
+                    state.blackboard["latest_run_tests"] = res_tool
+                elif tool_name == "git_diff" and isinstance(res_tool, dict):
+                    state.blackboard["latest_git_diff"] = res_tool
 
         timeout_s = float(node_cfg.get("timeout_ms", self.settings.get("default_timeout_ms", 30000))) / 1000.0
         try:
@@ -416,6 +429,12 @@ class BehaviorTreeEngine:
         )
         head_sha = git_head_sha(state.repo_path)
         state.blackboard["git_head_sha"] = head_sha
+        if ctx.get("code_changed"):
+            state.blackboard["code_changed"] = True
+        if ctx.get("enforce_git_diff_tests"):
+            state.blackboard["enforce_git_diff_tests"] = True
+        if ctx.get("test_cmd"):
+            state.blackboard["test_cmd"] = ctx["test_cmd"]
         if state.repo_path:
             state.blackboard["__cached_listing__"] = await asyncio.to_thread(
                 self._get_cached_listing, state.repo_path, head_sha
@@ -440,6 +459,7 @@ class BehaviorTreeEngine:
         checks = list(self.config.get("gatekeeper", {}).get("deterministic_checks", []))
 
         for attempt in range(max_retries + 1):
+            trace_start_idx = len(state.traces)
             await self._run_node(entry_node, ctx, state)
             if state.paused_at_node is not None:
                 break
@@ -447,11 +467,24 @@ class BehaviorTreeEngine:
             state.gatekeeper_passed = passed
             state.gatekeeper_issues = issues
             state.blackboard["referenced_files_valid_rate"] = valid_rate
+
+            # Feed gatekeeper quality outcome back into GatewayRouter telemetry/quality breaker (if present)
+            gw_router = getattr(self.executor, "gateway_router", None)
+            if gw_router is not None and callable(getattr(gw_router, "record_quality_feedback", None)):
+                used_providers = {
+                    tr.provider_id
+                    for tr in state.traces[trace_start_idx:]
+                    if tr.provider_id is not None and tr.status == "ok"
+                }
+                for pid in used_providers:
+                    gw_router.record_quality_feedback(pid, gatekeeper_passed=passed)
+
             if passed:
                 break
             if attempt < max_retries:
                 state.retries += 1
                 state.blackboard["gatekeeper_feedback"] = issues
+                self.repo_cache.invalidate_agent_nodes(state.repo_path, head_sha)
                 state.agent_outputs.clear()
 
         state.total_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 3)

@@ -17,6 +17,8 @@
 | `ISS-007` | 2026-12-29 | 审阅 `engine-0.2.0-vs-0.2.1-analyze.md` | 低 | `src/adt/evolution/comparator.py` | 已修复并验证 | `engine-0.2.2` |
 | `ISS-008` | 2026-12-29 | `baozou-plant` 纯前端/JS 仓库实战 | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.2.3` |
 | `ISS-009` | 2026-12-29 | `baozou-plant` 纯前端/JS 仓库实战 | 中高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.2.3` |
+| `ISS-010` | 2026-12-30 | `v0.4.0` 质量熔断重试联调 | 高 | `state.py` + `tree_engine.py` | 已修复并验证 | `engine-0.4.0` |
+| `ISS-011` | 2026-12-30 | `build_fix_v1` 基准首次实测 | 高 | `src/adt/engine/tree_engine.py` | 已修复并验证 | `engine-0.4.0` |
 
 ---
 
@@ -124,3 +126,19 @@
   - `web_v1` 基准：`handwritten_context_rate` **`0.0% -> 100.0%`**，且端到端延迟 **`41.368 ms -> 29.756 ms`（-28.1%）**；
   - `baozou-plant` 复测：`code_reader.source_files_read = ["app.js", "index.html", "coop.js"]`（3 个全是手写源码，彻底避开 5,533 行 `bundle.js`）；
   - 新增单测 `test_iss008_009_web_entrypoints_and_bundle_demotion` 通过。
+
+---
+
+### `ISS-010`：`gatekeeper` 失败重试时 `RepoCache` 复读脏缓存，导致重试失效
+- **复现现象**：开启 `use_cache: true` 的节点（如 `repo_mapper`）在首次尝试产出幻觉路径时，`tree_engine.py` 先将该输出写入 `RepoCache`，随后 `gatekeeper` 拦下并触发重试时，重试直接命中缓存复读同一份幻觉结果，既不消费 `gatekeeper_feedback` 也不会触发供应商切换。
+- **根因**：`tree_engine.py` 在重试分支仅清空 `state.agent_outputs`，未淘汰该仓库 commit 的已缓存 Agent 节点结果。
+- **修复方案**：`RepoCache` 新增 `invalidate_agent_nodes(repo_path, head_sha)`（保留只读目录索引与 `tool:` 缓存，仅淘汰 Agent 推理缓存），在 `gatekeeper` 失败重试前调用。
+- **验证结果**：`test_gatekeeper_quality_feedback_trips_gateway_breaker` 通过（幻觉供应商两次触发质检失败后自动熔断，第 3 次重试切至备用供应商通过闸门）。
+
+---
+
+### `ISS-011`：`infer_signals()` 漏识别“修复/修改/bug”且名词“项目”抢占“实现”意图
+- **复现现象**：首次运行 `benchmarks/build_fix_v1.json` 路由准确率仅 `50.0%`——“修改 calc.py 修复加法计算问题”因未匹配“修bug”而掉入 `branch_learn`；“在项目中实现新的加法逻辑”因“项目”优先级高于“实现”被劫持到 `branch_analyze`。
+- **根因**：`infer_signals()` 将被动名词（“项目”）放在动作动词（“实现/重构/修改”）之前，且未包含“修复/修改/bug”等高频动词。
+- **修复方案**：调整意图判定优先级为“排错修复（含修复/bug） -> 重构 -> 实现/修改 -> 审计/调用链 -> 仓库理解”，并在 5 套基准集上全量回归验证。
+- **验证结果**：`build_fix_v1` 路由准确率 `50.0% -> 100.0%`，`analyze_v1`/`polyglot_v1`/`web_v1` 全部保持 `100.0%` 零回归。

@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from adt.gateway.telemetry import ProviderTelemetryStore
 from adt.utils.yaml_loader import load_yaml_file
 
 
@@ -119,6 +120,8 @@ class CandidateEvaluation:
     quantization: str
     region: str
     circuit_state: str  # "closed" | "open"
+    p90_source: str = "static_config"  # "static_config" | "live_telemetry"
+    live_gatekeeper_fail_rate: float | None = None
 
 
 @dataclass
@@ -287,6 +290,7 @@ class GatewayRouter:
         policies: dict[str, RoutingPolicy] | None = None,
         tier_default_policies: dict[str, str] | None = None,
         circuit_breaker: CircuitBreaker | None = None,
+        telemetry: ProviderTelemetryStore | None = None,
         strategy: str = "gated_effective_cost",
     ) -> None:
         if strategy not in ("gated_effective_cost", "naive_cheapest"):
@@ -296,6 +300,7 @@ class GatewayRouter:
         self.policies = policies or {"default": RoutingPolicy(name="default")}
         self.tier_default_policies = tier_default_policies or {}
         self.circuit_breaker = circuit_breaker or CircuitBreaker()
+        self.telemetry = telemetry
         self.strategy = strategy
 
     @classmethod
@@ -304,6 +309,7 @@ class GatewayRouter:
         cfg: dict[str, Any],
         strategy: str = "gated_effective_cost",
         circuit_breaker: CircuitBreaker | None = None,
+        telemetry: ProviderTelemetryStore | None = None,
     ) -> "GatewayRouter":
         providers = [ProviderProfile.from_dict(p) for p in cfg.get("providers", [])]
         policies = {
@@ -316,11 +322,21 @@ class GatewayRouter:
             failure_threshold=int(cb_cfg.get("failure_threshold", 2)),
             cooldown_seconds=float(cb_cfg.get("cooldown_seconds", 60.0)),
         )
+        if telemetry is None and cfg.get("telemetry"):
+            t_cfg = cfg["telemetry"]
+            telemetry = ProviderTelemetryStore(
+                window_size=int(t_cfg.get("window_size", 20)),
+                min_latency_samples=int(t_cfg.get("min_latency_samples", 3)),
+                min_quality_samples=int(t_cfg.get("min_quality_samples", 3)),
+                max_gatekeeper_fail_rate=float(t_cfg.get("max_gatekeeper_fail_rate", 0.40)),
+                path=t_cfg.get("persist_path"),
+            )
         return cls(
             providers=providers,
             policies=policies,
             tier_default_policies=tier_defaults,
             circuit_breaker=cb,
+            telemetry=telemetry,
             strategy=strategy,
         )
 
@@ -330,8 +346,34 @@ class GatewayRouter:
         path: str | Path,
         strategy: str = "gated_effective_cost",
         circuit_breaker: CircuitBreaker | None = None,
+        telemetry: ProviderTelemetryStore | None = None,
     ) -> "GatewayRouter":
-        return cls.from_dict(load_yaml_file(path), strategy=strategy, circuit_breaker=circuit_breaker)
+        return cls.from_dict(
+            load_yaml_file(path),
+            strategy=strategy,
+            circuit_breaker=circuit_breaker,
+            telemetry=telemetry,
+        )
+
+    def record_quality_feedback(self, provider_id: str, gatekeeper_passed: bool) -> bool:
+        """
+        Records gatekeeper quality outcome into telemetry store.
+        Returns True if quality degradation tripped the circuit breaker.
+        """
+        if self.telemetry is None:
+            return False
+        self.telemetry.record_quality(provider_id, gatekeeper_passed=gatekeeper_passed)
+        if self.strategy == "gated_effective_cost":
+            degraded, fail_rate = self.telemetry.is_quality_degraded(provider_id)
+            if degraded:
+                # Immediately open circuit on confirmed quality collapse
+                while not self.circuit_breaker.is_open(provider_id):
+                    self.circuit_breaker.record_failure(
+                        provider_id,
+                        error=f"quality_degraded(gatekeeper_fail_rate={fail_rate})",
+                    )
+                return True
+        return False
 
     def get_provider(self, provider_id: str) -> ProviderProfile | None:
         return self._provider_map.get(provider_id)
@@ -349,18 +391,33 @@ class GatewayRouter:
         provider: ProviderProfile,
         policy: RoutingPolicy,
         request: RoutingRequest,
-    ) -> tuple[bool, list[str], str]:
+    ) -> tuple[bool, list[str], str, float, str, float | None]:
         reasons: list[str] = []
         circuit_open = self.circuit_breaker.is_open(provider.id)
         circuit_state = "open" if circuit_open else "closed"
+
+        effective_p90 = provider.p90_latency_ms
+        p90_source = "static_config"
+        live_gk_fail_rate: float | None = None
+        if self.telemetry is not None:
+            stats = self.telemetry.get_stats(provider.id)
+            if stats.live_p90_latency_ms is not None:
+                effective_p90 = stats.live_p90_latency_ms
+                p90_source = "live_telemetry"
+            live_gk_fail_rate = stats.gatekeeper_fail_rate
+            degraded, _ = self.telemetry.is_quality_degraded(provider.id)
+            if degraded:
+                reasons.append(
+                    f"quality_degraded(gatekeeper_fail_rate={live_gk_fail_rate}>{self.telemetry.max_gatekeeper_fail_rate})"
+                )
 
         if not provider.enabled:
             reasons.append("provider_disabled")
         if circuit_open:
             rem = self.circuit_breaker.remaining_cooldown_s(provider.id)
             reasons.append(f"circuit_open(cooldown_remaining={rem}s)")
-        if policy.max_p90_latency_ms is not None and provider.p90_latency_ms > policy.max_p90_latency_ms:
-            reasons.append(f"p90_latency_ms({provider.p90_latency_ms}>{policy.max_p90_latency_ms})")
+        if policy.max_p90_latency_ms is not None and effective_p90 > policy.max_p90_latency_ms:
+            reasons.append(f"p90_latency_ms({effective_p90}>{policy.max_p90_latency_ms},{p90_source})")
         if (
             policy.max_ttft_ms is not None
             and provider.ttft_ms is not None
@@ -381,7 +438,7 @@ class GatewayRouter:
         if provider.context_window < min_ctx:
             reasons.append(f"context_window({provider.context_window}<{min_ctx})")
 
-        return (len(reasons) == 0), reasons, circuit_state
+        return (len(reasons) == 0), reasons, circuit_state, effective_p90, p90_source, live_gk_fail_rate
 
     def _effective_cache_rate_for(self, provider: ProviderProfile, request: RoutingRequest) -> float:
         """
@@ -407,7 +464,9 @@ class GatewayRouter:
         passing: list[CandidateEvaluation] = []
 
         for prov in pool:
-            passed_gates, reasons, circuit_state = self._evaluate_hard_gates(prov, policy, request)
+            passed_gates, reasons, circuit_state, eff_p90, p90_src, gk_fail_rate = self._evaluate_hard_gates(
+                prov, policy, request
+            )
             eff_cache_rate = self._effective_cache_rate_for(prov, request)
             eff_cost, eff_per_1m = compute_effective_cost_usd(
                 prov,
@@ -425,11 +484,13 @@ class GatewayRouter:
                 effective_cache_hit_rate=eff_cache_rate,
                 effective_cost_usd=eff_cost,
                 effective_cost_per_1m=eff_per_1m,
-                p90_latency_ms=prov.p90_latency_ms,
+                p90_latency_ms=eff_p90,
                 ttft_ms=prov.ttft_ms,
                 quantization=prov.quantization,
                 region=prov.region,
                 circuit_state=circuit_state,
+                p90_source=p90_src,
+                live_gatekeeper_fail_rate=gk_fail_rate,
             )
             evaluations.append(ev)
             if passed_gates:
@@ -507,6 +568,8 @@ class GatewayRouter:
 
                 if self.strategy == "gated_effective_cost":
                     self.circuit_breaker.record_success(pid)
+                if self.telemetry is not None:
+                    self.telemetry.record_transport(pid, latency_ms=elapsed_ms, ok=True)
 
                 trace.attempts.append(
                     RouteAttempt(
@@ -536,6 +599,8 @@ class GatewayRouter:
 
                 if self.strategy == "gated_effective_cost":
                     self.circuit_breaker.record_failure(pid, error=str(exc))
+                if self.telemetry is not None:
+                    self.telemetry.record_transport(pid, latency_ms=elapsed_ms, ok=False, error=str(exc))
 
                 trace.attempts.append(
                     RouteAttempt(

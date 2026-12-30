@@ -65,3 +65,18 @@ class RepoCache:
 
     def set(self, repo_path: str, head_sha: str, node_id: str, value: dict[str, Any]) -> None:
         self._store[(repo_path, head_sha, node_id)] = value
+
+    def invalidate_agent_nodes(self, repo_path: str | None, head_sha: str) -> None:
+        """Evict cached agent outputs for a repo commit on gatekeeper failure so retries never replay poisoned output."""
+        if not repo_path:
+            return
+        to_delete = [
+            key
+            for key in self._store
+            if key[0] == str(repo_path)
+            and key[1] == head_sha
+            and key[2] != "__list_dir__"
+            and not key[2].startswith("tool:")
+        ]
+        for key in to_delete:
+            self._store.pop(key, None)

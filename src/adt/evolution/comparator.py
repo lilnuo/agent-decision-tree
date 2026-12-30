@@ -17,6 +17,7 @@ METRICS_SPEC: list[tuple[str, str, bool, str]] = [
     ("entrypoint_detection_rate", "代码入口识别率", True, "pct"),
     ("code_context_nonempty_rate", "无查询词源码上下文覆盖率", True, "pct"),
     ("handwritten_context_rate", "手写源码优先率（排除打包产物）", True, "pct"),
+    ("test_gate_accuracy", "改码单测闸门拦截准确率", True, "pct"),
     ("avg_retries", "平均重试次数", False, "num"),
     ("p50_latency_ms", "P50 端到端延迟 (ms)", False, "ms"),
     ("p95_latency_ms", "P95 端到端延迟 (ms)", False, "ms"),

@@ -121,5 +121,5 @@ PYTHONPATH=src python3 -m adt evolve --run records/runs/engine-0.2.4/gateway_v1-
 - [x] **v0.1 蓝图定型**：融合行为树原语、Archive 档案树、经验库、速度与可实现性工程方案
 - [x] **v0.2 最小可跑闭环 (MVP) + 多供应商网关**：零依赖纯 Python 行为树引擎（`local`/`host`/`api`）+ 多语言/前端工具链 + LLM 硬门槛网关路由 + 4 套只读基准集
 - [x] **v0.3 自我迭代自动化**：`Reflector` 自审分流（小偏差直推单层迭代 / 大分歧暂停给方向选项）+ `Experience Log` 经验库 + `Evolver` 退化护栏与 `adt reflect` / `adt evolve` CLI
-- [ ] **v0.4 代码工作主干与网关动态化**：补齐 `git_diff` / `run_tests` / `tests_pass_if_code_changed` 真闸门 + 网关滑动窗口遥测与质量熔断
-- [ ] **v1.0 实盘验收与日常顺手收口**：会话断点一键续跑 + 真实 API/宿主端到端闭环实测（消灭对比表 `N/A`）
+- [x] **v0.4 代码工作主干与网关动态化**：补齐 `git_diff` / 安全 `run_tests` / `tests_pass_if_code_changed` 真闸门 + `build_fix_v1` 基准 + 网关滑动窗口遥测与质量熔断
+- [ ] **v1.0 实盘验收与日常顺手收口**：会话断点一键续跑 + 真实 API/宿主端到端闭环实测（待讨论定版范围）

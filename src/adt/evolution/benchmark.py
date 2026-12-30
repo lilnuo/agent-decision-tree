@@ -53,6 +53,7 @@ async def run_benchmark_suite(
     entrypoint_checks: list[bool] = []
     context_checks: list[bool] = []
     handwritten_checks: list[bool] = []
+    test_gate_checks: list[bool] = []
 
     base_root = Path(repo_root).resolve()
     for raw_task in suite.get("tasks", []):
@@ -68,10 +69,20 @@ async def run_benchmark_suite(
         route_ok = (state.route_target == expected_target) if expected_target else True
         if route_ok:
             route_hits += 1
-        if state.gatekeeper_passed:
+        expect_gk = bool(task.get("expect_gatekeeper_passed", True))
+        gk_expected_ok = state.gatekeeper_passed == expect_gk
+        if gk_expected_ok:
             gatekeeper_passes += 1
-        if state.gatekeeper_passed and state.retries == 0:
+        if gk_expected_ok and (state.retries == 0 or not expect_gk):
             pass_at_1_count += 1
+
+        test_gate_ok: bool | None = None
+        if task.get("expect_test_gate"):
+            latest_tests = state.blackboard.get("latest_run_tests") or {}
+            executed = bool(latest_tests.get("executed"))
+            test_passed = latest_tests.get("passed") is True
+            test_gate_ok = executed and (state.gatekeeper_passed == expect_gk) and (test_passed == expect_gk)
+            test_gate_checks.append(test_gate_ok)
 
         total_retries += state.retries
         total_llm_calls += state.total_llm_calls
@@ -138,6 +149,7 @@ async def run_benchmark_suite(
                 "entrypoint_check_passed": entry_ok,
                 "code_context_nonempty": context_ok,
                 "handwritten_context_passed": handwritten_ok,
+                "test_gate_passed": test_gate_ok,
                 "retries": state.retries,
                 "latency_ms": state.total_latency_ms,
                 "llm_calls": state.total_llm_calls,
@@ -158,6 +170,7 @@ async def run_benchmark_suite(
         "entrypoint_detection_rate": round(sum(entrypoint_checks) / len(entrypoint_checks), 4) if entrypoint_checks else None,
         "code_context_nonempty_rate": round(sum(context_checks) / len(context_checks), 4) if context_checks else None,
         "handwritten_context_rate": round(sum(handwritten_checks) / len(handwritten_checks), 4) if handwritten_checks else None,
+        "test_gate_accuracy": round(sum(test_gate_checks) / len(test_gate_checks), 4) if test_gate_checks else None,
         "avg_retries": round(total_retries / n, 4) if n else None,
         "p50_latency_ms": _percentile(latencies, 0.50),
         "p95_latency_ms": _percentile(latencies, 0.95),
