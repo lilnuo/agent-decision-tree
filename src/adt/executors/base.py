@@ -15,6 +15,12 @@ class ExecutorResult:
     data: dict[str, Any] = field(default_factory=dict)
     llm_calls: int = 0
     tokens_used: int | None = None  # None means no LLM API was called (do not fabricate)
+    prompt_tokens: int | None = None
+    cached_tokens: int | None = None
+    completion_tokens: int | None = None
+    provider_id: str | None = None
+    estimated_cost_usd: float | None = None
+    gateway_trace: dict[str, Any] | None = None
     error: str | None = None
 
 

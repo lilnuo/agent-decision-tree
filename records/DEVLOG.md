@@ -74,3 +74,17 @@
   - `web_v1` 三项前端识别与降噪指标全部跃升至 **`100.0%`**，同时延迟反降到 **`29.756 ms`（-28.1%）**；
   - `polyglot_v1` 与 `analyze_v1` 回归全部保持 **100.0%** 满分；
   - `baozou-plant` 复测精准抓出入口 `["app.js", "index.html"]` 与核心手写源码 `["app.js", "index.html", "coop.js"]`。
+
+---
+
+### Phase 6：落地多供应商 LLM 网关路由子层与旧方案 A/B 实测对比（`op-0009`，`engine-0.2.4`）
+- **起点**：结合 2026-12-30 AI 日报工程观察（OpenRouter 百度 DeepSeek V4.1 Flash 限时 1 折高 P90 延迟/未标量化与机房、Kimi K3.2 Flash 低缓存读单价与 max 档 38s TTFT、PrimaLabs/Tenstorrent 突发涨价），把“先过硬门槛 -> 再算缓存敏感有效价 -> 有序 Failover 与熔断 -> 每步留轨迹”沉淀为 `agent-decision-tree` 的正交网关决策子层，不污染上层业务行为树。
+- **关键工程设计**：
+  1. `config/providers.yaml` + `src/adt/gateway/router.py`（零外部依赖）：硬门槛（熔断/P90/TTFT/量化/机房/JSON/上下文）+ 有效账单公式 + 多轮会话前缀缓存粘性（`sticky_provider_id`，避免跨供应商抖动把 KV 缓存打成 0% 命中）；
+  2. 挂接 `OpenAICompatExecutor` 与 `NodeTrace`/`TaskState`，记录每跳 `gateway_trace`、token 拆分（`prompt/cached/completion`）与实际成本；
+  3. 新增只读基准 `benchmarks/gateway_routing_v1.json`（10 题）并在同套考题下跑通 `naive_cheapest` vs `gated_effective_cost` 实测对比。
+- **实测结论与诚实记账**：
+  - 最优供应商命中率 `10.0% -> 100.0%`，硬门槛合规率 `25.0% -> 100.0%`，可恢复请求成功率 `77.8% -> 100.0%`，故障 Failover 恢复率 `0.0% -> 100.0%`，熔断零浪费直跳率 `0.0% -> 100.0%`，路由器 CPU 开销仅 `0.0395 ms`；
+  - 同等合规前提下，高缓存命中场景（`gw-02`，85% 命中）新方案比“只看标称输入价”实省 **13.8%**（`\$0.008600 -> \$0.007410`）；
+  - 全集平均单次成本从 `\$0.001719` 升至 `\$0.004660`，真实原因是旧方案把 6 题违规塞进了 `int4` 陷阱节点且 2 题直接报错，新方案拒绝违规低比特并兜底救活故障请求；
+  - 既有 `analyze_v1`、`polyglot_v1`、`web_v1` 回归质量全部保持 **100.0%**，单测 `11 -> 17` 全部通过。

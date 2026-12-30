@@ -84,9 +84,10 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 # 2. 单次任务执行（支持 --executor local | host | api）
 #    - local: 零 API 本地确定性基线
 #    - host : 分步接力模式（--handoff-mode step|batch，可用 --host-responses resp.json 续跑）
-#    - api  : OpenAI 兼容接口（配置 ADT_API_KEY / ADT_BASE_URL / ADT_MODEL_*）
+#    - api  : OpenAI 兼容接口（可附加 --providers config/providers.yaml 启用多供应商硬门槛网关路由与 Failover）
 PYTHONPATH=src python3 -m adt run --goal "分析这个项目的核心入口" --repo . --executor local
 PYTHONPATH=src python3 -m adt run --goal "深度分析项目架构" --repo . --depth deep --executor host --handoff-mode step
+PYTHONPATH=src python3 -m adt run --goal "分析这个项目的核心入口" --repo . --executor api --providers config/providers.yaml
 
 # 3. 跑只读基准集并留底原始 JSON
 PYTHONPATH=src python3 -m adt bench \
@@ -94,6 +95,11 @@ PYTHONPATH=src python3 -m adt bench \
   --suite benchmarks/analyze_v1.json \
   --executor local \
   --out records/runs/v0.1.1/analyze_v1-local.json
+
+# 4. 跑多供应商 LLM 网关路由 A/B 基准并生成对比报告（零 API Key 离线确定性验证）
+PYTHONPATH=src python3 -m adt bench-gateway --providers config/providers.yaml --suite benchmarks/gateway_routing_v1.json --strategy naive_cheapest --out records/runs/engine-0.2.4/gateway_v1-naive.json
+PYTHONPATH=src python3 -m adt bench-gateway --providers config/providers.yaml --suite benchmarks/gateway_routing_v1.json --strategy gated_effective_cost --out records/runs/engine-0.2.4/gateway_v1-gated.json
+PYTHONPATH=src python3 -m adt compare-gateway --run-a records/runs/engine-0.2.4/gateway_v1-naive.json --run-b records/runs/engine-0.2.4/gateway_v1-gated.json --out records/comparisons/gateway-naive-vs-gated-v024.md
 
 # 4. 自动生成两版真实数据对比报告（未实测指标严格标 N/A）
 PYTHONPATH=src python3 -m adt compare \

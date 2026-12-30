@@ -105,6 +105,11 @@ class BehaviorTreeEngine:
             return
         state.total_tokens_used = (state.total_tokens_used or 0) + tokens
 
+    def _accumulate_cost(self, state: TaskState, cost_usd: float | None) -> None:
+        if cost_usd is None:
+            return
+        state.total_estimated_cost_usd = round((state.total_estimated_cost_usd or 0.0) + cost_usd, 8)
+
     def _get_cached_listing(self, repo_path: str | None, head_sha: str) -> dict[str, Any] | None:
         if not repo_path:
             return None
@@ -262,6 +267,7 @@ class BehaviorTreeEngine:
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         state.total_llm_calls += result.llm_calls
         self._accumulate_tokens(state, result.tokens_used)
+        self._accumulate_cost(state, result.estimated_cost_usd)
 
         if result.status in ("ok", "handoff_required"):
             output_record = {
@@ -272,6 +278,8 @@ class BehaviorTreeEngine:
                 "referenced_files": result.referenced_files,
                 "data": result.data,
             }
+            if result.provider_id is not None:
+                output_record["provider_id"] = result.provider_id
             state.route_path.append(node_id)
             state.blackboard[node_id] = output_record
             state.agent_outputs.append(output_record)
@@ -285,6 +293,12 @@ class BehaviorTreeEngine:
                     latency_ms=elapsed_ms,
                     llm_calls=result.llm_calls,
                     tokens_used=result.tokens_used,
+                    prompt_tokens=result.prompt_tokens,
+                    cached_tokens=result.cached_tokens,
+                    completion_tokens=result.completion_tokens,
+                    provider_id=result.provider_id,
+                    estimated_cost_usd=result.estimated_cost_usd,
+                    gateway_trace=result.gateway_trace,
                 )
             )
             if result.status == "handoff_required" and getattr(self.executor, "step_mode", False):
@@ -301,6 +315,12 @@ class BehaviorTreeEngine:
                 latency_ms=elapsed_ms,
                 llm_calls=result.llm_calls,
                 tokens_used=result.tokens_used,
+                prompt_tokens=result.prompt_tokens,
+                cached_tokens=result.cached_tokens,
+                completion_tokens=result.completion_tokens,
+                provider_id=result.provider_id,
+                estimated_cost_usd=result.estimated_cost_usd,
+                gateway_trace=result.gateway_trace,
                 detail=result.error or "failed",
             )
         )

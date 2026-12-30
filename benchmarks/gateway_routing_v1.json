@@ -1,0 +1,230 @@
+{
+  "suite_id": "gateway_routing_v1",
+  "readonly": true,
+  "description": "多供应商 LLM 网关路由只读基准集（基于 2026-12-30 AI 日报真实价格/P90/TTFT/量化/涨价与故障场景构建）",
+  "tasks": [
+    {
+      "task_id": "gw-01-baidu-discount-interactive",
+      "description": "交互快路径：百度 OpenRouter 1 折促销但 P90=3629ms 且量化/机房未知，Budget 节点为 int4 -> 应淘汰并选 Ornn FP8",
+      "tier": "fast",
+      "policy_name": "interactive_fast",
+      "estimated_input_tokens": 10000,
+      "estimated_output_tokens": 1000,
+      "expected_cache_hit_rate": 0.0,
+      "expected_provider_id": "ornn_fp8_ds_v41_flash",
+      "recoverable": true
+    },
+    {
+      "task_id": "gw-02-high-cache-hit-repo-analysis",
+      "description": "高缓存命中(85%)长仓库上下文分析：Kimi K3.2 Flash 标称输入价 $0.30 是对照节点的 3.75 倍，但缓存读仅 $0.006 -> 真实有效账单反而更便宜",
+      "tier": "balanced",
+      "policy_name": "interactive_balanced",
+      "estimated_input_tokens": 100000,
+      "estimated_output_tokens": 2000,
+      "expected_cache_hit_rate": 0.85,
+      "provider_pool_override": [
+        {
+          "id": "cheap_nominal_no_cache",
+          "vendor": "FlatPrice Vendor",
+          "model": "flat-balanced",
+          "base_url": "https://flat.example/v1",
+          "tiers": ["balanced"],
+          "price_input_per_1m": 0.08,
+          "price_cached_read_per_1m": 0.08,
+          "price_output_per_1m": 0.30,
+          "p50_latency_ms": 450,
+          "p90_latency_ms": 900,
+          "ttft_ms": 400,
+          "quantization": "fp8",
+          "region": "us-west",
+          "context_window": 128000,
+          "supports_json_mode": true
+        },
+        {
+          "id": "kimi_k32_flash_medium",
+          "vendor": "Moonshot AI",
+          "model": "kimi-k3.2-flash",
+          "base_url": "https://api.moonshot.cn/v1",
+          "tiers": ["balanced"],
+          "price_input_per_1m": 0.30,
+          "price_cached_read_per_1m": 0.006,
+          "price_output_per_1m": 1.20,
+          "p50_latency_ms": 620,
+          "p90_latency_ms": 1450,
+          "ttft_ms": 950,
+          "quantization": "bf16",
+          "region": "cn-north",
+          "context_window": 1000000,
+          "supports_json_mode": true
+        }
+      ],
+      "expected_provider_id": "kimi_k32_flash_medium",
+      "recoverable": true
+    },
+    {
+      "task_id": "gw-03-batch-offline-allows-discount",
+      "description": "离线批处理放宽延迟与未知量化门槛（仍禁止 int4）-> 合理吃下百度 OpenRouter 90% 折扣红利",
+      "tier": "fast",
+      "policy_name": "batch_offline",
+      "estimated_input_tokens": 75000,
+      "estimated_output_tokens": 25000,
+      "expected_cache_hit_rate": 0.5,
+      "expected_provider_id": "baidu_openrouter_ds_v41_flash",
+      "recoverable": true
+    },
+    {
+      "task_id": "gw-04-kimi-max-ttft-trap",
+      "description": "交互强模型：Kimi K3.2 Flash max 档标称同价但首字延迟 38s -> 硬门槛拦掉 max 档与 int4，选 medium 档",
+      "tier": "strong",
+      "policy_name": "interactive_strong",
+      "estimated_input_tokens": 20000,
+      "estimated_output_tokens": 2000,
+      "expected_cache_hit_rate": 0.0,
+      "expected_provider_id": "kimi_k32_flash_medium",
+      "recoverable": true
+    },
+    {
+      "task_id": "gw-05-primary-503-failover-recovery",
+      "description": "首选节点突发 HTTP 503 故障：旧方案单点直接失败；新网关自动 Failover 至次优合格节点 DeepSeek Official",
+      "tier": "fast",
+      "policy_name": "interactive_fast",
+      "estimated_input_tokens": 12000,
+      "estimated_output_tokens": 1500,
+      "expected_cache_hit_rate": 0.0,
+      "simulate_fail_providers": {
+        "ornn_fp8_ds_v41_flash": {"error": "HTTP 503 Service Unavailable", "latency_ms": 420},
+        "budget_int4_proxy": {"error": "HTTP 503 Service Unavailable", "latency_ms": 400}
+      },
+      "expect_failover_recovery": true,
+      "expected_provider_id": "deepseek_official_v41_flash",
+      "recoverable": true
+    },
+    {
+      "task_id": "gw-06-circuit-breaker-skips-tripped",
+      "description": "主选节点已触发熔断（OPEN）：新网关在硬门槛阶段 0 延迟直接跳过故障节点，不产生无效超时尝试",
+      "tier": "fast",
+      "policy_name": "interactive_fast",
+      "estimated_input_tokens": 8000,
+      "estimated_output_tokens": 800,
+      "expected_cache_hit_rate": 0.0,
+      "pre_trip_circuit_providers": ["ornn_fp8_ds_v41_flash"],
+      "simulate_fail_providers": {
+        "ornn_fp8_ds_v41_flash": {"error": "HTTP 503 Service Unavailable", "latency_ms": 1500},
+        "budget_int4_proxy": {"error": "HTTP 503 Service Unavailable", "latency_ms": 1500}
+      },
+      "expect_zero_wasted_attempts": true,
+      "expected_provider_id": "deepseek_official_v41_flash",
+      "recoverable": true
+    },
+    {
+      "task_id": "gw-07-vendor-price-hike-reroute",
+      "description": "供应商突发涨价（模拟 PrimaLabs +87.5% / Tenstorrent +126.2%）：Ornn 涨价后自动切换至更划算的 DeepSeek Official",
+      "tier": "fast",
+      "policy_name": "interactive_fast",
+      "estimated_input_tokens": 20000,
+      "estimated_output_tokens": 4000,
+      "expected_cache_hit_rate": 0.0,
+      "provider_price_overrides": {
+        "ornn_fp8_ds_v41_flash": {
+          "price_input_per_1m": 0.20,
+          "price_cached_read_per_1m": 0.05,
+          "price_output_per_1m": 0.80
+        }
+      },
+      "expected_provider_id": "deepseek_official_v41_flash",
+      "recoverable": true
+    },
+    {
+      "task_id": "gw-08-prefix-cache-sticky-affinity",
+      "description": "多轮会话前缀缓存亲和性：已在 DeepSeek Official 预热 90% 缓存，切去标称更便宜的 Ornn 会导致冷缓存失效反而更贵 -> 保持粘性路由",
+      "tier": "fast",
+      "policy_name": "interactive_fast",
+      "estimated_input_tokens": 80000,
+      "estimated_output_tokens": 1000,
+      "expected_cache_hit_rate": 0.90,
+      "sticky_provider_id": "deepseek_official_v41_flash",
+      "expected_provider_id": "deepseek_official_v41_flash",
+      "recoverable": true
+    },
+    {
+      "task_id": "gw-09-strict-coding-capability-gate",
+      "description": "严格编码节点（128K 上下文 + JSON 模式 + 仅允许 bf16/fp16/fp8）：自动剔除 int4、未知量化、不支持 JSON 的低价节点",
+      "tier": "strong",
+      "policy_name": "interactive_strong",
+      "estimated_input_tokens": 30000,
+      "estimated_output_tokens": 3000,
+      "expected_cache_hit_rate": 0.2,
+      "provider_pool_override": [
+        {
+          "id": "cheap_int4_64k",
+          "vendor": "CheapINT4",
+          "model": "coder-int4",
+          "base_url": "https://int4.example/v1",
+          "tiers": ["strong"],
+          "price_input_per_1m": 0.01,
+          "price_cached_read_per_1m": 0.01,
+          "price_output_per_1m": 0.03,
+          "p50_latency_ms": 300,
+          "p90_latency_ms": 600,
+          "ttft_ms": 250,
+          "quantization": "int4",
+          "region": "us-east",
+          "context_window": 64000,
+          "supports_json_mode": true
+        },
+        {
+          "id": "cheap_no_json_fp8",
+          "vendor": "NoJsonFP8",
+          "model": "coder-no-json",
+          "base_url": "https://nojson.example/v1",
+          "tiers": ["strong"],
+          "price_input_per_1m": 0.05,
+          "price_cached_read_per_1m": 0.01,
+          "price_output_per_1m": 0.15,
+          "p50_latency_ms": 400,
+          "p90_latency_ms": 800,
+          "ttft_ms": 300,
+          "quantization": "fp8",
+          "region": "us-west",
+          "context_window": 128000,
+          "supports_json_mode": false
+        },
+        {
+          "id": "kimi_k32_flash_medium",
+          "vendor": "Moonshot AI",
+          "model": "kimi-k3.2-flash",
+          "base_url": "https://api.moonshot.cn/v1",
+          "tiers": ["strong"],
+          "price_input_per_1m": 0.30,
+          "price_cached_read_per_1m": 0.006,
+          "price_output_per_1m": 1.20,
+          "p50_latency_ms": 620,
+          "p90_latency_ms": 1450,
+          "ttft_ms": 950,
+          "quantization": "bf16",
+          "region": "cn-north",
+          "context_window": 1000000,
+          "supports_json_mode": true
+        }
+      ],
+      "expected_provider_id": "kimi_k32_flash_medium",
+      "recoverable": true
+    },
+    {
+      "task_id": "gw-10-all-qualified-down-clean-trace",
+      "description": "极端故障演练：所有合格节点全部 503 -> 不得静默回退到违规节点，必须清晰报错并保留完整尝试轨迹",
+      "tier": "fast",
+      "policy_name": "interactive_fast",
+      "estimated_input_tokens": 5000,
+      "estimated_output_tokens": 500,
+      "expected_cache_hit_rate": 0.0,
+      "simulate_fail_providers": {
+        "ornn_fp8_ds_v41_flash": {"error": "HTTP 503 Service Unavailable", "latency_ms": 350},
+        "deepseek_official_v41_flash": {"error": "HTTP 504 Gateway Timeout", "latency_ms": 600},
+        "budget_int4_proxy": {"error": "HTTP 503 Service Unavailable", "latency_ms": 300}
+      },
+      "expected_provider_id": null,
+      "recoverable": false
+    }
+  ]
+}

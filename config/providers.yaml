@@ -1,0 +1,178 @@
+version: "0.1.0"
+name: "adt-gateway-providers"
+description: "多供应商 LLM 网关路由配置（硬门槛过滤 + 缓存敏感有效成本排序 + 有序 Failover 与熔断）"
+
+circuit_breaker:
+  failure_threshold: 2
+  cooldown_seconds: 60
+
+tier_default_policies:
+  fast: "interactive_fast"
+  balanced: "interactive_balanced"
+  strong: "interactive_strong"
+
+policies:
+  interactive_fast:
+    max_p90_latency_ms: 1500
+    max_ttft_ms: 2000
+    require_declared_quantization: true
+    allowed_quantizations: ["bf16", "fp16", "fp8"]
+    require_declared_region: true
+    require_json_mode: true
+    min_context_window: 32000
+    tie_breaker_cost_pct: 5.0
+    allow_failover: true
+
+  interactive_balanced:
+    max_p90_latency_ms: 2000
+    max_ttft_ms: 3000
+    require_declared_quantization: true
+    allowed_quantizations: ["bf16", "fp16", "fp8"]
+    require_declared_region: true
+    require_json_mode: true
+    min_context_window: 64000
+    tie_breaker_cost_pct: 5.0
+    allow_failover: true
+
+  interactive_strong:
+    max_p90_latency_ms: 2500
+    max_ttft_ms: 4000
+    require_declared_quantization: true
+    allowed_quantizations: ["bf16", "fp16", "fp8"]
+    require_declared_region: true
+    require_json_mode: true
+    min_context_window: 128000
+    tie_breaker_cost_pct: 5.0
+    allow_failover: true
+
+  batch_offline:
+    max_p90_latency_ms: 8000
+    max_ttft_ms: 10000
+    require_declared_quantization: false
+    allowed_quantizations: ["bf16", "fp16", "fp8", "int8", "unknown"]
+    require_declared_region: false
+    require_json_mode: true
+    min_context_window: 32000
+    tie_breaker_cost_pct: 2.0
+    allow_failover: true
+
+# 供应商基线画像（参考 2026-12-30 AI 日报公开行情；实际接入时可通过环境变量注入对应 API Key）
+providers:
+  - id: "baidu_openrouter_ds_v41_flash"
+    vendor: "Baidu via OpenRouter"
+    model: "deepseek/deepseek-v4.1-flash"
+    base_url: "https://openrouter.ai/api/v1"
+    api_key_env: "OPENROUTER_API_KEY"
+    tiers: ["fast", "balanced"]
+    price_input_per_1m: 0.015
+    price_cached_read_per_1m: 0.0003
+    price_output_per_1m: 0.06
+    p50_latency_ms: 1037
+    p90_latency_ms: 3629
+    ttft_ms: 1100
+    quantization: "unknown"
+    region: "unknown"
+    context_window: 128000
+    supports_json_mode: true
+
+  - id: "ornn_fp8_ds_v41_flash"
+    vendor: "Ornn"
+    model: "deepseek/deepseek-v4.1-flash"
+    base_url: "https://openrouter.ai/api/v1"
+    api_key_env: "OPENROUTER_API_KEY"
+    tiers: ["fast", "balanced"]
+    price_input_per_1m: 0.04
+    price_cached_read_per_1m: 0.01
+    price_output_per_1m: 0.16
+    p50_latency_ms: 321
+    p90_latency_ms: 680
+    ttft_ms: 350
+    quantization: "fp8"
+    region: "us-west"
+    context_window: 128000
+    supports_json_mode: true
+
+  - id: "deepseek_official_v41_flash"
+    vendor: "DeepSeek Official"
+    model: "deepseek-v4.1-flash"
+    base_url: "https://api.deepseek.com/v1"
+    api_key_env: "DEEPSEEK_API_KEY"
+    tiers: ["fast", "balanced"]
+    price_input_per_1m: 0.15
+    price_cached_read_per_1m: 0.015
+    price_output_per_1m: 0.60
+    p50_latency_ms: 480
+    p90_latency_ms: 920
+    ttft_ms: 420
+    quantization: "fp8"
+    region: "cn-east"
+    context_window: 128000
+    supports_json_mode: true
+
+  - id: "kimi_k32_flash_medium"
+    vendor: "Moonshot AI"
+    model: "kimi-k3.2-flash"
+    base_url: "https://api.moonshot.cn/v1"
+    api_key_env: "MOONSHOT_API_KEY"
+    tiers: ["balanced", "strong"]
+    price_input_per_1m: 0.30
+    price_cached_read_per_1m: 0.006
+    price_output_per_1m: 1.20
+    p50_latency_ms: 620
+    p90_latency_ms: 1450
+    ttft_ms: 950
+    quantization: "bf16"
+    region: "cn-north"
+    context_window: 1000000
+    supports_json_mode: true
+
+  - id: "kimi_k32_flash_max"
+    vendor: "Moonshot AI (Max Reasoning)"
+    model: "kimi-k3.2-flash-max"
+    base_url: "https://api.moonshot.cn/v1"
+    api_key_env: "MOONSHOT_API_KEY"
+    tiers: ["strong"]
+    price_input_per_1m: 0.30
+    price_cached_read_per_1m: 0.006
+    price_output_per_1m: 1.20
+    p50_latency_ms: 18000
+    p90_latency_ms: 42000
+    ttft_ms: 38000
+    quantization: "bf16"
+    region: "cn-north"
+    context_window: 1000000
+    supports_json_mode: true
+
+  - id: "openai_strong_official"
+    vendor: "OpenAI Official"
+    model: "gpt-4o"
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+    tiers: ["strong"]
+    price_input_per_1m: 2.50
+    price_cached_read_per_1m: 1.25
+    price_output_per_1m: 10.00
+    p50_latency_ms: 750
+    p90_latency_ms: 1650
+    ttft_ms: 650
+    quantization: "bf16"
+    region: "us-east"
+    context_window: 128000
+    supports_json_mode: true
+
+  - id: "budget_int4_proxy"
+    vendor: "Budget INT4 Proxy"
+    model: "budget-int4-coder"
+    base_url: "https://budget-proxy.example/v1"
+    api_key_env: "BUDGET_PROXY_API_KEY"
+    tiers: ["fast", "balanced", "strong"]
+    price_input_per_1m: 0.01
+    price_cached_read_per_1m: 0.01
+    price_output_per_1m: 0.03
+    p50_latency_ms: 410
+    p90_latency_ms: 890
+    ttft_ms: 390
+    quantization: "int4"
+    region: "us-east"
+    context_window: 64000
+    supports_json_mode: true

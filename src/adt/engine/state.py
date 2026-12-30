@@ -14,6 +14,12 @@ class NodeTrace:
     latency_ms: float
     llm_calls: int = 0
     tokens_used: int | None = None
+    prompt_tokens: int | None = None
+    cached_tokens: int | None = None
+    completion_tokens: int | None = None
+    provider_id: str | None = None
+    estimated_cost_usd: float | None = None
+    gateway_trace: dict[str, Any] | None = None
     cache_hit: bool = False
     detail: str = ""
 
@@ -39,6 +45,7 @@ class TaskState:
     total_latency_ms: float = 0.0
     total_llm_calls: int = 0
     total_tokens_used: int | None = None
+    total_estimated_cost_usd: float | None = None
     cache_hits: int = 0
 
     def to_dict(self) -> dict[str, Any]:
