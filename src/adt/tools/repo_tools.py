@@ -670,4 +670,11 @@ def run_tool(tool_name: str, repo_path: str | Path | None, params: dict[str, Any
             "duration_ms": 0.0,
             "reason": "no_code_change_or_runner_disabled",
         }
+    if tool_name in ("edit_file", "write_file"):
+        return {
+            "tool": tool_name,
+            "mode": "proposal_only",
+            "executed": False,
+            "note": "自动写盘已关闭（proposal_only）：仅产出精确修改方案与补丁建议，不自动修改目标仓库文件。",
+        }
     return {"tool": tool_name, "unsupported": True}

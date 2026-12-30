@@ -7,6 +7,7 @@ import asyncio
 import json
 from pathlib import Path
 
+from adt.engine.session import HostSessionStore, build_resume_hint
 from adt.engine.tree_engine import BehaviorTreeEngine
 from adt.evolution.benchmark import run_benchmark_suite
 from adt.evolution.comparator import generate_comparison_markdown
@@ -56,6 +57,10 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--executor", default="local", choices=["local", "host", "api"])
     p_run.add_argument("--handoff-mode", default="step", choices=["step", "batch"], help="Host bridge mode")
     p_run.add_argument("--host-responses", default=None, help="JSON file of completed host node responses for resume")
+    p_run.add_argument("--sessions-dir", default=".adt/sessions", help="Directory to persist host handoff sessions")
+    p_run.add_argument("--no-save-session", action="store_true", help="Disable auto-saving host session on pause")
+    p_run.add_argument("--code-changed", action="store_true", help="Mark code changed to enforce test gatekeeper")
+    p_run.add_argument("--enable-test-runner", action="store_true", help="Allow controlled run_tests execution")
     p_run.add_argument("--providers", default=None, help="Optional providers.yaml to enable multi-provider gateway routing")
     p_run.add_argument(
         "--gateway-strategy",
@@ -63,6 +68,18 @@ def main(argv: list[str] | None = None) -> int:
         choices=["gated_effective_cost", "naive_cheapest"],
         help="Gateway routing strategy when --providers is set",
     )
+
+    p_resume = sub.add_parser("resume", help="Resume a paused host handoff session with one command")
+    p_resume.add_argument("session_id", help="Session ID returned by `adt run --executor host`")
+    p_resume.add_argument("--node", default=None, help="Optional explicit node_id (defaults to paused_at_node)")
+    p_resume.add_argument("--summary", default=None, help="Inline host summary for the paused node")
+    p_resume.add_argument("--refs", default="", help="Comma-separated referenced relative file paths")
+    p_resume.add_argument("--data-json", default=None, help="Optional JSON object string for node `data`")
+    p_resume.add_argument("--response-file", default=None, help="Optional JSON file containing node response")
+    p_resume.add_argument("--sessions-dir", default=".adt/sessions", help="Directory of persisted host sessions")
+
+    p_sessions = sub.add_parser("sessions", help="List persisted host handoff sessions")
+    p_sessions.add_argument("--sessions-dir", default=".adt/sessions", help="Directory of persisted host sessions")
 
     p_bench = sub.add_parser("bench", help="Run immutable benchmark suite and persist raw JSON")
     p_bench.add_argument("--tree", default="config/tree.yaml", help="Path to tree YAML")
@@ -119,19 +136,61 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.cmd == "run":
-        engine = BehaviorTreeEngine.from_yaml(
-            args.tree,
-            executor=_build_executor(
-                args.executor,
-                args.handoff_mode,
-                args.host_responses,
-                providers_path=args.providers,
-                gateway_strategy=args.gateway_strategy,
-            ),
+        initial_responses: dict[str, dict[str, object]] = {}
+        if args.executor == "host" and args.host_responses:
+            initial_responses = json.loads(Path(args.host_responses).read_text(encoding="utf-8"))
+        executor = _build_executor(
+            args.executor,
+            args.handoff_mode,
+            args.host_responses,
+            providers_path=args.providers,
+            gateway_strategy=args.gateway_strategy,
         )
+        engine = BehaviorTreeEngine.from_yaml(args.tree, executor=executor)
         repo_path = None if args.repo.lower() == "none" else args.repo
-        state = asyncio.run(engine.run({"user_goal": args.goal, "repo_path": repo_path, "depth": args.depth}))
-        print(json.dumps(state.to_dict(), ensure_ascii=False, indent=2))
+        task_input = {
+            "user_goal": args.goal,
+            "repo_path": repo_path,
+            "depth": args.depth,
+            "code_changed": bool(args.code_changed),
+            "enable_test_runner": bool(args.enable_test_runner),
+        }
+        state = asyncio.run(engine.run(task_input))
+        payload = state.to_dict()
+        if args.executor == "host" and args.handoff_mode == "step" and not args.no_save_session:
+            store = HostSessionStore(args.sessions_dir)
+            rec = store.save_from_state(args.tree, task_input, initial_responses, state)
+            payload["session_id"] = rec["session_id"]
+            payload["session_status"] = rec["status"]
+            payload["resume_hint"] = build_resume_hint(rec["session_id"], state.paused_at_node)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "resume":
+        store = HostSessionStore(args.sessions_dir)
+        node_resp = None
+        if args.response_file:
+            node_resp = json.loads(Path(args.response_file).read_text(encoding="utf-8"))
+        elif args.summary is not None:
+            refs = [r.strip() for r in args.refs.split(",") if r.strip()]
+            data_obj = json.loads(args.data_json) if args.data_json else {}
+            node_resp = {
+                "summary": args.summary,
+                "referenced_files": refs,
+                "data": data_obj,
+            }
+        rec, state = asyncio.run(store.resume(args.session_id, node_response=node_resp, node_id=args.node))
+        payload = state.to_dict()
+        payload["session_id"] = rec["session_id"]
+        payload["session_status"] = rec["status"]
+        payload["completed_nodes"] = rec["completed_nodes"]
+        payload["resume_hint"] = build_resume_hint(rec["session_id"], state.paused_at_node)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "sessions":
+        store = HostSessionStore(args.sessions_dir)
+        print(json.dumps({"sessions": store.list_sessions()}, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "bench":

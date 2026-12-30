@@ -81,12 +81,14 @@ agent-decision-tree/
 # 1. 运行单元测试
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 
-# 2. 单次任务执行（支持 --executor local | host | api）
+# 2. 单次任务执行（日常推荐 --executor host 宿主接力，自动存会话 + 一键 resume）
+#    - host : 宿主协作主模式（自动落盘 .adt/sessions/，附带 prompts/<node>.md SOP，写盘默认 proposal_only）
 #    - local: 零 API 本地确定性基线
-#    - host : 分步接力模式（--handoff-mode step|batch，可用 --host-responses resp.json 续跑）
-#    - api  : OpenAI 兼容接口（可附加 --providers config/providers.yaml 启用多供应商硬门槛网关路由与 Failover）
+#    - api  : 可选 OpenAI 兼容接口（可附加 --providers config/providers.yaml 启用多供应商硬门槛网关路由与 Failover）
+PYTHONPATH=src python3 -m adt run --goal "深度分析项目架构" --repo . --depth deep --executor host
+PYTHONPATH=src python3 -m adt resume <session_id> --summary "已完成仓库测绘" --refs "README.md,config/tree.yaml"
+PYTHONPATH=src python3 -m adt sessions
 PYTHONPATH=src python3 -m adt run --goal "分析这个项目的核心入口" --repo . --executor local
-PYTHONPATH=src python3 -m adt run --goal "深度分析项目架构" --repo . --depth deep --executor host --handoff-mode step
 PYTHONPATH=src python3 -m adt run --goal "分析这个项目的核心入口" --repo . --executor api --providers config/providers.yaml
 
 # 3. 跑只读基准集并留底原始 JSON
@@ -122,4 +124,5 @@ PYTHONPATH=src python3 -m adt evolve --run records/runs/engine-0.2.4/gateway_v1-
 - [x] **v0.2 最小可跑闭环 (MVP) + 多供应商网关**：零依赖纯 Python 行为树引擎（`local`/`host`/`api`）+ 多语言/前端工具链 + LLM 硬门槛网关路由 + 4 套只读基准集
 - [x] **v0.3 自我迭代自动化**：`Reflector` 自审分流（小偏差直推单层迭代 / 大分歧暂停给方向选项）+ `Experience Log` 经验库 + `Evolver` 退化护栏与 `adt reflect` / `adt evolve` CLI
 - [x] **v0.4 代码工作主干与网关动态化**：补齐 `git_diff` / 安全 `run_tests` / `tests_pass_if_code_changed` 真闸门 + `build_fix_v1` 基准 + 网关滑动窗口遥测与质量熔断
-- [ ] **v1.0 实盘验收与日常顺手收口**：会话断点一键续跑 + 真实 API/宿主端到端闭环实测（待讨论定版范围）
+- [x] **v0.5.0-rc1 候选版（宿主优先收口）**：`adt resume`/`sessions` 自动会话续跑 + `proposal_only` 仅给修改方案护栏 + 7 份 `prompts/*.md` 岗位说明书自动注入
+- [ ] **v1.0.0 正式版**：经真实项目高频实战打磨、消化反馈并消除顽疾后正式封版

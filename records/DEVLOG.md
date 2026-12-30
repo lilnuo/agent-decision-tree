@@ -111,3 +111,13 @@
   - `ISS-010`：节点 `use_cache: true` 在 `gatekeeper` 校验前就写进 `RepoCache`，导致质检失败重试时复读脏缓存；已补 `invalidate_agent_nodes()` 解决；
   - `ISS-011`：`build_fix_v1` 首跑抓出 `infer_signals()` 漏识别“修复/修改/bug”且被名词“项目”抢占“实现”意图（首跑路由仅 `50.0%`）；调整动词优先后 `build_fix_v1` 路由与单测拦截全部升至 **`100.0%`**。
 - **全量验收**：5 套只读基准全部 **100.0%**，既有 3 套本地分析基准延迟均略有下降（-5.4% ~ -8.7%），总单测 **`29/29`** 通过。下一步（最终轮 `v1.0` 收口范围）暂不急于定版，待与用户讨论后决策。
+
+---
+
+### Phase 9：`v0.5.0-rc1` 候选版落地——宿主优先一键续跑 + `proposal_only` + `prompts/` SOP（`op-0012`）
+- **产品定调确认**：与用户对齐后明确核心路线——日常优先宿主协作模式（API 仅作可选）、代码修改阶段目前严格只给修改方案不自动写盘、拆分独立 `prompts/` 岗位说明书、先发候选版 `v0.5.0-rc1` 经真实项目实战打磨后再定 `v1.0.0`。
+- **核心落地**：
+  1. `HostSessionStore`（`.adt/sessions/`）+ `adt resume <session_id> --summary ... --refs ...` + `adt sessions`，彻底干掉手拼 `resp.json`；
+  2. `edit_file` / `write_file` 显式锁定 `proposal_only`，交接包自动给 `coder`/`debugger` 附加 `patch_proposal` 结构指引；
+  3. 落地 7 份 `prompts/*.md` 专职岗位说明书并自动注入宿主交接包与 API 系统提示词。
+- **验收**：总单测 **`33/33`** 通过，真实 CLI `run -> resume -> sessions` 冒烟与 5 套只读基准全部 **100.0%**。

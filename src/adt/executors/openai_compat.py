@@ -12,6 +12,7 @@ from typing import Any
 
 from adt.executors.base import ExecutorResult
 from adt.gateway.router import GatewayRouter, ProviderProfile, RoutingRequest
+from adt.utils.prompts import load_node_prompt
 
 
 def _extract_usage(raw: dict[str, Any]) -> tuple[int | None, int | None, int | None, int | None]:
@@ -111,15 +112,19 @@ class OpenAICompatExecutor:
         blackboard: dict[str, Any],
     ) -> ExecutorResult:
         node_id = str(node_cfg.get("id", "unknown"))
+        agent_name = str(node_cfg.get("agent", node_id))
         role = str(node_cfg.get("role", node_id))
         tier = str(node_cfg.get("model_tier", "strong"))
         timeout_s = float(node_cfg.get("timeout_ms", 30000)) / 1000.0
 
+        prompt_text, _ = load_node_prompt(node_id, agent_name=agent_name)
         system_prompt = (
             f"You are specialist agent '{node_id}' (role: {role}). "
             "Base your answer strictly on the provided verified tool_facts. "
             "Return valid JSON with keys: summary (string), referenced_files (list of relative paths), data (object)."
         )
+        if prompt_text:
+            system_prompt = f"{system_prompt}\n\n---\n{prompt_text}"
         user_payload = {
             "user_goal": task_input.get("user_goal", ""),
             "tool_facts": tool_facts,
