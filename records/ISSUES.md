@@ -19,6 +19,11 @@
 | `ISS-009` | 2026-12-29 | `baozou-plant` 纯前端/JS 仓库实战 | 中高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.2.3` |
 | `ISS-010` | 2026-12-30 | `v0.4.0` 质量熔断重试联调 | 高 | `state.py` + `tree_engine.py` | 已修复并验证 | `engine-0.4.0` |
 | `ISS-011` | 2026-12-30 | `build_fix_v1` 基准首次实测 | 高 | `src/adt/engine/tree_engine.py` | 已修复并验证 | `engine-0.4.0` |
+| `ISS-012` | 2026-12-30 | 8 仓库全量压测（`CQUPT-auto-c-train`） | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc2` |
+| `ISS-013` | 2026-12-30 | 8 仓库全量压测（`agent-decision-tree` 自测） | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc2` |
+| `ISS-014` | 2026-12-30 | 8 仓库全量压测（`adt` / `memory-vault` / `c-train`） | 高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc2` |
+| `ISS-015` | 2026-12-30 | 8 仓库全量压测（`cpp-train` / `memory-vault`） | 中 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc2` |
+| `ISS-016` | 2026-12-30 | 8 仓库全量压测（`CQUPT-auto-c-train` `.env`） | 中高 | `src/adt/tools/repo_tools.py` | 已修复并验证 | `engine-0.5.0-rc2` |
 
 ---
 
@@ -142,3 +147,44 @@
 - **根因**：`infer_signals()` 将被动名词（“项目”）放在动作动词（“实现/重构/修改”）之前，且未包含“修复/修改/bug”等高频动词。
 - **修复方案**：调整意图判定优先级为“排错修复（含修复/bug） -> 重构 -> 实现/修改 -> 审计/调用链 -> 仓库理解”，并在 5 套基准集上全量回归验证。
 - **验证结果**：`build_fix_v1` 路由准确率 `50.0% -> 100.0%`，`analyze_v1`/`polyglot_v1`/`web_v1` 全部保持 `100.0%` 零回归。
+
+---
+
+### `ISS-012`：未知隐藏点目录吃满 `list_dir` 截断上限，导致核心代码目录全漏扫
+- **复现现象**：对 `CQUPT-auto-c-train` 运行 `v0.5.0-rc1`，因隐藏点目录排在 `a-z` 之前且未过滤，直接触发 `total_files=300, truncated=true`，漏掉整个 `ai/`、`server/`、`ocr/` 目录（Go 文件仅扫出 2 个）。
+- **修复方案**：`list_dir()` 跳过所有以 `.` 开头的隐藏目录（`not d.startswith(".")`）。
+- **验证结果**：`CQUPT-auto-c-train` 复测 `total_files: 300(truncated) -> 52(untruncated)`，Go 文件识别 `2 -> 30`，延迟 `202.0 ms -> 135.0 ms`（-33.2%）；新增单测 `test_iss012_hidden_dot_dirs_do_not_starve_list_dir`。
+
+---
+
+### `ISS-013`：`run_tests_safe()` 全局防递归哨兵错杀子夹具单测
+- **复现现象**：对 `agent-decision-tree` 自身执行 `run_tests_safe()` 时，全局环境变量 `ADT_INSIDE_RUN_TESTS=1` 连带阻止了单测内对独立夹具目录 `tests/fixtures/mini_py_*` 的测试调用，导致误报 `FAILED (failures=2)`。
+- **修复方案**：改为按解析后的仓库路径集合隔离（`ADT_TESTING_REPOS`），仅阻止同一仓库路径递归，放行不同路径的独立夹具测试。
+- **验证结果**：`agent-decision-tree` 自身调用 `run_tests_safe()` 由 `FAILED (2)` 变为 **`PASS (OK, 38/38)`**；新增单测 `test_iss013_per_repo_recursion_guard_allows_isolated_fixture_tests`。
+
+---
+
+### `ISS-014`：`__init__.py`、`_private.py`、抓包 HTML 占满核心源码槽，且 `tests/fixtures/` 污染主技术栈
+- **复现现象**：
+  - `agent-decision-tree` 自测前 3 个源码槽被两个 `__init__.py` 占去 2 个，且因 `tests/fixtures/` 被误标为 Go+JS+HTML 项目；
+  - `CQUPT-auto-c-train` 前 3 个源码槽被 600KB `page.html` / `progap.html` 占去 2 个；
+  - `memory-vault` 漏掉 `server/mcp_server.py` 且先读了 `hooks/_state.py`。
+- **修复方案**：`scan_manifests()` 优先统计非辅助目录语言；`read_entrypoints_bundle()` 降权非入口标记语言（HTML/CSS/SQL）与 `__init__.py`/`_*` 私有模块；`CODE_ENTRYPOINT_NAMES` 补齐 `mcp_server.py` / `wsgi.py` / `asgi.py`。
+- **验证结果**：
+  - `agent-decision-tree`：`detected_stack` 净化为 `["Python", "YAML-Config", "Markdown-Docs"]`，`source_files_read = ["src/adt/__main__.py", "src/adt/engine/gatekeeper.py", "src/adt/engine/session.py"]`；
+  - `CQUPT-auto-c-train`：`source_files_read = ["main.go", "server/main.go", "ai/ai.go"]`；
+  - `memory-vault`：`source_files_read = ["server/mcp_server.py", "sidecars/memory-vault/server.py", "hooks/bg_collect.py"]`。
+
+---
+
+### `ISS-015`：多子目录 Monorepo 单测与插件清单探测盲区（兼补 `pytest` / `cargo test`）
+- **复现现象**：`CQUPT-auto-cpp-train` 采用 `mac/go.mod` + `windows/go.mod` 双目录结构，原 `_detect_default_test_cmd()` 仅查根目录导致返回 `no_test_suite_detected`；`memory-vault` 的 `plugin.json`/`mcp_config.json`/`hooks.json`/`sidecar.json` 未识别。
+- **修复方案**：实现 `_detect_test_plan()` 支持根目录 `go test` / `cargo test` / `pytest` / `unittest` 及 1 层子目录 Monorepo 自动探测（优先匹配当前 OS 目录），并扩充插件清单名。
+- **验证结果**：`CQUPT-auto-cpp-train` 复测 `run_tests` 由 `no_test_suite_detected` 变为 **`PASS (go test ./..., 4.51s)`**；`memory-vault` 识别全部 5 份清单文件。
+
+---
+
+### `ISS-016`：缺少敏感文件（`.env` / `*.key` / `*.pem`）防泄露拦截护栏
+- **复现现象**：在 `CQUPT-auto-c-train` 根目录发现真实 `.env`，原 `read_file_safe()` 与 `search_code()` 未阻止读取敏感密钥文件。
+- **修复方案**：新增 `_is_secret_file()` 黑名单（拦截 `.env`、`.env.*`、`*.pem`、`*.key`、`id_ed25519`、`credentials.json` 等，放行 `.env.example` 等模板），在 `read_file_safe()` 返回 `blocked: true, reason: "secret_file_redacted"` 并在 `search_code()` 跳过。
+- **验证结果**：新增单测 `test_iss016_secret_files_blocked_from_read_and_search` 通过。

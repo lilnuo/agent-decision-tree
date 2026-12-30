@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -37,7 +38,16 @@ MANIFEST_TO_LANG: dict[str, str] = {
     "build.gradle": "Java",
 }
 
-MANIFEST_NAMES = set(MANIFEST_TO_LANG.keys()) | {"Makefile", "Dockerfile", "README.md"}
+MANIFEST_NAMES = set(MANIFEST_TO_LANG.keys()) | {
+    "Makefile",
+    "Dockerfile",
+    "README.md",
+    "go.work",
+    "plugin.json",
+    "mcp_config.json",
+    "hooks.json",
+    "sidecar.json",
+}
 
 EXT_TO_LANG: dict[str, str] = {
     ".go": "Go",
@@ -72,6 +82,9 @@ CODE_ENTRYPOINT_NAMES = {
     "app.py",
     "cli.py",
     "server.py",
+    "mcp_server.py",
+    "wsgi.py",
+    "asgi.py",
     "manage.py",
     "index.html",
     "index.ts",
@@ -106,6 +119,33 @@ BUNDLED_OR_GENERATED_PATTERNS = (
     ".generated.",
     ".gen.",
 )
+
+SECRET_EXACT_NAMES = {
+    ".env",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "credentials.json",
+    "secrets.json",
+    "secrets.yaml",
+    "secrets.yml",
+}
+SECRET_SAFE_TEMPLATES = {".env.example", ".env.sample", ".env.template", ".env.dist"}
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
+
+
+def _is_secret_file(rel: str) -> bool:
+    name = Path(rel).name.lower()
+    if name in SECRET_SAFE_TEMPLATES:
+        return False
+    if name in SECRET_EXACT_NAMES:
+        return True
+    if name.startswith(".env."):
+        return True
+    return name.endswith(SECRET_SUFFIXES)
 
 SYMBOL_PATTERNS = [
     re.compile(r"^\s*(?:func|type)\s+[A-Za-z0-9_\(\)\*\s]+"),
@@ -148,7 +188,9 @@ def list_dir(repo_path: str | Path, max_depth: int = 4, max_files: int = 240) ->
     for current, dirnames, filenames in os.walk(root):
         rel_cur = Path(current).relative_to(root)
         depth = 0 if str(rel_cur) == "." else len(rel_cur.parts)
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORE_DIRS)
+        # Skip ignored dirs AND hidden dot-directories (.cache, .chrome*, .vscode, .adt, etc.)
+        # so hidden caches/profiles never starve max_files before real source directories (ISS-012)
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORE_DIRS and not d.startswith("."))
         if depth > 0:
             dirs.append(rel_cur.as_posix())
         if depth >= max_depth:
@@ -180,13 +222,27 @@ def list_dir(repo_path: str | Path, max_depth: int = 4, max_files: int = 240) ->
 def scan_manifests(repo_path: str | Path, listing: dict[str, Any] | None = None) -> dict[str, Any]:
     listing = listing or list_dir(repo_path, max_depth=4, max_files=300)
     files = listing["files"]
-    found_manifests = [f for f in files if Path(f).name in MANIFEST_NAMES or f.endswith((".yaml", ".yml"))]
+    found_manifests = [
+        f
+        for f in files
+        if not _is_aux_path(f) and (Path(f).name in MANIFEST_NAMES or f.endswith((".yaml", ".yml")))
+    ]
+    if not found_manifests:
+        found_manifests = [f for f in files if Path(f).name in MANIFEST_NAMES or f.endswith((".yaml", ".yml"))]
 
-    lang_counts: dict[str, int] = {}
+    # Count non-auxiliary source files first so tests/fixtures/* never pollute main repo stack (ISS-014)
+    core_lang_counts: dict[str, int] = {}
+    all_lang_counts: dict[str, int] = {}
     for rel in files:
+        if _is_bundled_or_generated(rel):
+            continue
         lang = EXT_TO_LANG.get(Path(rel).suffix.lower())
         if lang:
-            lang_counts[lang] = lang_counts.get(lang, 0) + 1
+            all_lang_counts[lang] = all_lang_counts.get(lang, 0) + 1
+            if not _is_aux_path(rel):
+                core_lang_counts[lang] = core_lang_counts.get(lang, 0) + 1
+
+    lang_counts = core_lang_counts if core_lang_counts else all_lang_counts
 
     root_manifest_langs: set[str] = set()
     for rel in found_manifests:
@@ -267,6 +323,14 @@ def read_file_safe(repo_path: str | Path, rel_path: str, max_lines: int = 60) ->
     target = (root / rel_path).resolve()
     if not str(target).startswith(str(root)) or not target.is_file():
         return {"path": rel_path, "exists": False, "content": ""}
+    if _is_secret_file(rel_path):
+        return {
+            "path": rel_path,
+            "exists": True,
+            "blocked": True,
+            "reason": "secret_file_redacted",
+            "content": "",
+        }
     lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
     return {
         "path": rel_path,
@@ -276,6 +340,16 @@ def read_file_safe(repo_path: str | Path, rel_path: str, max_lines: int = 60) ->
     }
 
 
+def _is_boilerplate_or_private_source(rel: str) -> bool:
+    name = Path(rel).name.lower()
+    if name == "__init__.py":
+        return True
+    # Private underscore modules like _state.py / _internal.py (keep __main__.py!)
+    if name.startswith("_") and name != "__main__.py":
+        return True
+    return False
+
+
 def read_entrypoints_bundle(
     repo_path: str | Path,
     candidate_paths: list[str] | None = None,
@@ -283,15 +357,23 @@ def read_entrypoints_bundle(
     max_lines_per_file: int = 50,
     listing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Reads top verified core code entrypoints (demoting tools/examples) so downstream nodes get rich source code."""
+    """Reads top verified core code entrypoints (demoting tools/examples/boilerplate/markup dumps)."""
     paths = list(candidate_paths or [])
     if not paths:
         ep = detect_entrypoints(repo_path, listing=listing)
         paths = ep["code_entrypoints"] or ep["doc_entrypoints"]
 
-    # Prefer handwritten core entrypoints first; demote auxiliary dirs and bundled/minified artifacts
-    core_entries = [p for p in paths if not _is_aux_path(p) and not _is_bundled_or_generated(p)]
-    aux_entries = [p for p in paths if _is_aux_path(p) and not _is_bundled_or_generated(p)]
+    # Prefer handwritten core entrypoints first; demote auxiliary dirs, secret files, and bundled/minified artifacts
+    core_entries = [
+        p
+        for p in paths
+        if not _is_aux_path(p) and not _is_bundled_or_generated(p) and not _is_secret_file(p)
+    ]
+    aux_entries = [
+        p
+        for p in paths
+        if _is_aux_path(p) and not _is_bundled_or_generated(p) and not _is_secret_file(p)
+    ]
     selected: list[str] = list(core_entries[:max_files])
 
     if len(selected) < max_files and listing:
@@ -301,10 +383,19 @@ def read_entrypoints_bundle(
             if Path(f).suffix.lower() in EXT_TO_LANG
             and not _is_aux_path(f)
             and not _is_bundled_or_generated(f)
+            and not _is_secret_file(f)
             and "test" not in Path(f).name.lower()
             and f not in selected
         ]
-        core_sources.sort(key=lambda p: (p.count("/"), p))
+        # Rank real programming modules above non-entrypoint markup/HTML dumps & __init__.py/_private helpers (ISS-014)
+        core_sources.sort(
+            key=lambda p: (
+                1 if EXT_TO_LANG.get(Path(p).suffix.lower()) in MARKUP_OR_STYLE_LANGS else 0,
+                1 if _is_boilerplate_or_private_source(p) else 0,
+                p.count("/"),
+                p,
+            )
+        )
         for src in core_sources:
             if len(selected) >= max_files:
                 break
@@ -396,6 +487,8 @@ def search_code(
     listing = listing or list_dir(root, max_depth=4, max_files=240)
     hits: list[dict[str, Any]] = []
     for rel in listing["files"]:
+        if _is_secret_file(rel):
+            continue
         target = root / rel
         if target.suffix in {".png", ".jpg", ".pyc", ".pdf", ".zip"}:
             continue
@@ -485,14 +578,58 @@ def git_diff_summary(repo_path: str | Path, max_diff_lines: int = 120) -> dict[s
         }
 
 
-def _detect_default_test_cmd(root: Path) -> list[str] | None:
-    if (root / "go.mod").is_file():
+def _prefers_pytest(root: Path) -> bool:
+    if not shutil.which("pytest"):
+        return False
+    if (root / "pytest.ini").is_file() or (root / "conftest.py").is_file():
+        return True
+    pyproj = root / "pyproject.toml"
+    if pyproj.is_file():
+        try:
+            text = pyproj.read_text(encoding="utf-8", errors="ignore")
+            if "[tool.pytest" in text or "pytest" in text:
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _detect_test_plan_in_dir(target_dir: Path) -> list[str] | None:
+    if (target_dir / "go.mod").is_file():
         return ["go", "test", "./..."]
-    if (root / "tests").is_dir():
-        return [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"]
-    if any(root.glob("test_*.py")):
+    if (target_dir / "Cargo.toml").is_file():
+        return ["cargo", "test"]
+    has_py_tests = (target_dir / "tests").is_dir() or any(target_dir.glob("test_*.py"))
+    if has_py_tests:
+        if _prefers_pytest(target_dir):
+            return ["pytest", "-q"]
+        if (target_dir / "tests").is_dir():
+            return [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"]
         return [sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py", "-v"]
     return None
+
+
+def _detect_test_plan(root: Path) -> tuple[list[str] | None, Path]:
+    direct = _detect_test_plan_in_dir(root)
+    if direct is not None:
+        return direct, root
+
+    # 1-level monorepo / multi-platform subdir fallback (e.g. mac/go.mod + windows/go.mod) (ISS-015)
+    preferred_os = "mac" if sys.platform == "darwin" else ("windows" if sys.platform.startswith("win") else "linux")
+    subdirs = [
+        d
+        for d in root.iterdir()
+        if d.is_dir()
+        and d.name not in IGNORE_DIRS
+        and not d.name.startswith(".")
+        and not _is_aux_path(f"{d.name}/")
+    ]
+    subdirs.sort(key=lambda d: (0 if d.name.lower() == preferred_os else 1, d.name))
+    for sub in subdirs:
+        cmd = _detect_test_plan_in_dir(sub)
+        if cmd is not None:
+            return cmd, sub
+    return None, root
 
 
 def _is_safe_test_cmd(cmd: list[str]) -> bool:
@@ -515,41 +652,50 @@ def run_tests_safe(
     timeout_s: float = 15.0,
 ) -> dict[str, Any]:
     """
-    Controlled, shell-free test runner with recursion guard and allowlisted binaries.
+    Controlled, shell-free test runner with per-repo recursion guard and allowlisted binaries.
     Returns passed=None when tests were not executed (never fabricates True).
     """
-    if os.environ.get("ADT_INSIDE_RUN_TESTS") == "1":
+    root = Path(repo_path).resolve()
+    root_str = str(root)
+    active_repos = {p for p in os.environ.get("ADT_TESTING_REPOS", "").split(os.pathsep) if p}
+    if os.environ.get("ADT_INSIDE_RUN_TESTS") == "1" or root_str in active_repos:
         return {
             "executed": False,
             "passed": None,
             "returncode": None,
             "command": [],
+            "cwd": root_str,
             "duration_ms": 0.0,
             "reason": "nested_test_guard",
             "stdout_tail": "",
             "stderr_tail": "",
         }
 
-    root = Path(repo_path).resolve()
     if not root.exists():
         return {
             "executed": False,
             "passed": None,
             "returncode": None,
             "command": [],
+            "cwd": root_str,
             "duration_ms": 0.0,
             "reason": "repo_missing",
             "stdout_tail": "",
             "stderr_tail": "",
         }
 
-    cmd = list(test_cmd) if test_cmd else _detect_default_test_cmd(root)
+    if test_cmd:
+        cmd, test_cwd = list(test_cmd), root
+    else:
+        cmd, test_cwd = _detect_test_plan(root)
+
     if not cmd:
         return {
             "executed": False,
             "passed": None,
             "returncode": None,
             "command": [],
+            "cwd": str(test_cwd),
             "duration_ms": 0.0,
             "reason": "no_test_suite_detected",
             "stdout_tail": "",
@@ -562,6 +708,7 @@ def run_tests_safe(
             "passed": False,
             "returncode": None,
             "command": cmd,
+            "cwd": str(test_cwd),
             "duration_ms": 0.0,
             "reason": "disallowed_command",
             "stdout_tail": "",
@@ -569,16 +716,17 @@ def run_tests_safe(
         }
 
     env = dict(os.environ)
-    env["ADT_INSIDE_RUN_TESTS"] = "1"
-    if (root / "src").is_dir():
+    next_active = active_repos | {root_str, str(test_cwd.resolve())}
+    env["ADT_TESTING_REPOS"] = os.pathsep.join(sorted(next_active))
+    if (test_cwd / "src").is_dir():
         prev_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{root / 'src'}:{prev_pp}" if prev_pp else str(root / "src")
+        env["PYTHONPATH"] = f"{test_cwd / 'src'}:{prev_pp}" if prev_pp else str(test_cwd / "src")
 
     t0 = time.perf_counter()
     try:
         proc = subprocess.run(
             cmd,
-            cwd=str(root),
+            cwd=str(test_cwd),
             env=env,
             capture_output=True,
             text=True,
@@ -592,6 +740,7 @@ def run_tests_safe(
             "passed": passed,
             "returncode": proc.returncode,
             "command": cmd,
+            "cwd": str(test_cwd),
             "duration_ms": elapsed_ms,
             "reason": "ok" if passed else "test_failed",
             "stdout_tail": "\n".join(proc.stdout.splitlines()[-20:]),
@@ -604,6 +753,7 @@ def run_tests_safe(
             "passed": False,
             "returncode": None,
             "command": cmd,
+            "cwd": str(test_cwd),
             "duration_ms": elapsed_ms,
             "reason": "timeout",
             "stdout_tail": "",
@@ -616,6 +766,7 @@ def run_tests_safe(
             "passed": False,
             "returncode": None,
             "command": cmd,
+            "cwd": str(test_cwd),
             "duration_ms": elapsed_ms,
             "reason": "exec_error",
             "stdout_tail": "",

@@ -121,3 +121,14 @@
   2. `edit_file` / `write_file` 显式锁定 `proposal_only`，交接包自动给 `coder`/`debugger` 附加 `patch_proposal` 结构指引；
   3. 落地 7 份 `prompts/*.md` 专职岗位说明书并自动注入宿主交接包与 API 系统提示词。
 - **验收**：总单测 **`33/33`** 通过，真实 CLI `run -> resume -> sessions` 冒烟与 5 套只读基准全部 **100.0%**。
+
+---
+
+### Phase 10：本机 8 仓库全量压测排雷与 `v0.5.0-rc2` 加固（`op-0013`）
+- **压测价值凸显**：将 `v0.5.0-rc1` 对本机 8 个真实仓库一次性全量跑了一遍，当场照出 5 个单元测试测不出来的实战问题（`ISS-012` ~ `ISS-016`）：
+  1. 隐藏点目录（如 `.chrome-profile`）排在 `a-z` 前吃光 `max_files=300` 导致 `CQUPT-auto-c-train` 核心目录全盲；
+  2. `run_tests_safe` 全局递归锁错杀 `agent-decision-tree` 自身的子夹具单测；
+  3. `__init__.py`、`_state.py`、抓包 HTML 抢占核心源码槽，且 `tests/fixtures/` 污染主技术栈；
+  4. `CQUPT-auto-cpp-train` 双目录 `mac/go.mod` 单测漏探测、`memory-vault` 插件清单与 `mcp_server.py` 漏识别；
+  5. 缺少 `.env` / 私钥防泄露读取护栏。
+- **一次性修完并复测**：升级 `v0.5.0-rc2` 后，8 仓库全量复测全数纠偏（`c-train` Go 识别 `2 -> 30`、延迟 `-33.2%`，`adt` 自测单测转绿、延迟 `-25.3%`，`cpp-train` `go test` 跑通），5 套基准全 **100.0%**，单测 **`38/38`** 通过。下一步可引入外部异构开源仓库（TS/Rust/pytest）继续压测。
