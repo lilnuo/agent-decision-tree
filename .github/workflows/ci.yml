@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run full unit test suite (zero external dependencies)
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v
+
+      - name: Install package and verify packaged CLI outside repo root
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+          cd /tmp
+          adt --help > /dev/null
+          adt init --dir /tmp/adt-ci-smoke > /dev/null
+          test -f /tmp/adt-ci-smoke/.adt/providers.yaml.example
+          test -f /tmp/adt-ci-smoke/.adt/.env.example
+          adt run --goal "分析项目核心结构与入口" --repo "$GITHUB_WORKSPACE" --executor local > /tmp/adt-ci-run.json
+          python -c 'import json; d=json.load(open("/tmp/adt-ci-run.json")); assert d["gatekeeper_passed"] is True, d'
+
+      - name: Run deterministic regression benchmark gates
+        run: |
+          mkdir -p /tmp/adt-ci-bench
+          adt bench --suite benchmarks/analyze_v1.json --executor local --out /tmp/adt-ci-bench/analyze.json
+          adt bench --suite benchmarks/polyglot_v1.json --executor local --out /tmp/adt-ci-bench/polyglot.json
+          adt bench --suite benchmarks/web_v1.json --executor local --out /tmp/adt-ci-bench/web.json
+          adt bench --suite benchmarks/build_fix_v1.json --executor local --out /tmp/adt-ci-bench/build_fix.json
+          adt bench-gateway --suite benchmarks/gateway_routing_v1.json --strategy gated_effective_cost --out /tmp/adt-ci-bench/gateway.json
+          python - <<'PY'
+          import json
+          for name in ("analyze", "polyglot", "web", "build_fix"):
+              s = json.load(open(f"/tmp/adt-ci-bench/{name}.json"))["summary"]
+              assert s["route_accuracy"] == 1.0, (name, s)
+              assert s["gatekeeper_pass_rate"] == 1.0, (name, s)
+          gw = json.load(open("/tmp/adt-ci-bench/gateway.json"))["summary"]
+          assert gw["expected_provider_accuracy"] == 1.0, gw
+          assert gw["hard_gate_compliance_rate"] == 1.0, gw
+          assert gw["failover_recovery_rate"] == 1.0, gw
+          print("All deterministic regression gates PASSED (100%).")
+          PY
