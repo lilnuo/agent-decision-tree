@@ -1,4 +1,4 @@
-"""CLI entry point for agent-decision-tree (run / bench / compare)."""
+"""CLI entry point for agent-decision-tree (init / serve-mcp / run / resume / bench / compare)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ from adt.executors.base import NodeExecutor
 from adt.executors.host_bridge import HostBridgeExecutor
 from adt.executors.local_deterministic import LocalDeterministicExecutor
 from adt.executors.openai_compat import OpenAICompatExecutor
+from adt.mcp.server import run_stdio_server
+from adt.utils.paths import init_workspace, resolve_default_tree
 
 
 def _build_executor(
@@ -48,6 +50,21 @@ def _build_executor(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="adt", description="agent-decision-tree CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_init = sub.add_parser(
+        "init",
+        help="Scaffold .adt/ config templates and print MCP client configuration",
+    )
+    p_init.add_argument("--dir", default=".", help="Target workspace directory")
+    p_init.add_argument("--force", action="store_true", help="Overwrite existing template files")
+
+    p_mcp = sub.add_parser(
+        "serve-mcp",
+        help="Run zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio",
+    )
+    p_mcp.add_argument("--tree", default="config/tree.yaml", help="Path to tree YAML (falls back to bundled default)")
+    p_mcp.add_argument("--sessions-dir", default=".adt/sessions", help="Directory to persist host handoff sessions")
+    p_mcp.add_argument("--default-repo", default=".", help="Default target repository path for MCP tool calls")
 
     p_run = sub.add_parser("run", help="Run a single task through the behavior decision tree")
     p_run.add_argument("--tree", default="config/tree.yaml", help="Path to tree YAML")
@@ -139,7 +156,20 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    if args.cmd == "init":
+        result = init_workspace(args.dir, force=bool(args.force))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "serve-mcp":
+        return run_stdio_server(
+            tree_path=args.tree,
+            sessions_dir=args.sessions_dir,
+            default_repo=args.default_repo,
+        )
+
     if args.cmd == "run":
+        tree_path = resolve_default_tree(args.tree)
         initial_responses: dict[str, dict[str, object]] = {}
         if args.executor == "host" and args.host_responses:
             initial_responses = json.loads(Path(args.host_responses).read_text(encoding="utf-8"))
@@ -156,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
             store = HostSessionStore(args.sessions_dir)
             rec, state = asyncio.run(
                 store.start(
-                    args.tree,
+                    tree_path,
                     task_input,
                     host_responses=initial_responses,
                 )
@@ -174,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
                 providers_path=args.providers,
                 gateway_strategy=args.gateway_strategy,
             )
-            engine = BehaviorTreeEngine.from_yaml(args.tree, executor=executor)
+            engine = BehaviorTreeEngine.from_yaml(tree_path, executor=executor)
             state = asyncio.run(engine.run(task_input))
             payload = state.to_dict()
         print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -221,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "bench":
         report = asyncio.run(
             run_benchmark_suite(
-                tree_path=args.tree,
+                tree_path=resolve_default_tree(args.tree),
                 benchmark_path=args.suite,
                 executor=_build_executor(args.executor),
                 output_path=args.out,
