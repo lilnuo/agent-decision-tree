@@ -6,9 +6,15 @@ from pathlib import Path
 
 
 def _default_prompts_dirs() -> list[Path]:
-    # 1. CWD prompts/  2. Package repository root prompts/
-    pkg_root = Path(__file__).resolve().parents[3]
-    dirs = [Path.cwd() / "prompts", pkg_root / "prompts"]
+    # 1. CWD prompts/  2. CWD .adt/prompts/  3. Repo root prompts/  4. Bundled package defaults/prompts/
+    pkg_dir = Path(__file__).resolve().parents[1]
+    repo_root = Path(__file__).resolve().parents[3]
+    dirs = [
+        Path.cwd() / "prompts",
+        Path.cwd() / ".adt" / "prompts",
+        repo_root / "prompts",
+        pkg_dir / "defaults" / "prompts",
+    ]
     seen: set[Path] = set()
     unique: list[Path] = []
     for d in dirs:
