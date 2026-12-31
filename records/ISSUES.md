@@ -289,3 +289,21 @@
 - **根因**：`TaskState.gatekeeper_passed` 默认 `True` 未区分未运行态，`HostSessionStore` 缺少原子替换写入与 `engine.run` 的 `on_checkpoint` / `BaseException` 兜底。
 - **修复状态**：**已修复 (`v0.5.0-rc5`, `op-0016`)**
 - **验证结果**：暂停态准确返回 `gatekeeper_passed: None`；新增 `atomic_write_text` + `on_checkpoint` + `interrupted` 幂等续跑，经 `test_m1_atomic_session_and_crash_timeout_idempotent_recovery` 与 `test_m1_node_timeout_fails_cleanly_with_checkpoint` 全部验证通过。
+
+---
+
+### `ISS-029`：口语化/否定词意图路由误判，且 `tree.yaml` 声明的 `fallback_model_tier` 实际未接入执行
+- **发现时间 / 场景**：2026-12-31，20 题不可变盲测集 `e2e_blind_v1` 首轮裸跑（`v0.5.0-rc5` 路由仅 `50.0%`，口语 12 题仅 `2/12`）
+- **现象与风险**：未命中硬编码关键词的仓库口语需求全被默认扔进 `learn_concept`/`branch_learn`；`"先别改代码"` 被 `"改代码"` 误劫持进 `branch_build_fix`；无仓概念问题含 `"修复"` 被送进 `branch_build_fix`；`root.fallback_model_tier` 为死配置。
+- **根因**：`infer_signals()` 缺乏否定护栏、无仓概念护栏与置信度标记，`_route()` 未实现低置信度异步轻量模型兜底。
+- **修复状态**：**已修复 (`v0.5.0-rc6`, `op-0017`)**
+- **验证结果**：`e2e_blind_v1` 路由准确率由 **`50.0% -> 95.0%`**，`test_v05_rc6_hybrid_router_and_blind.py`（4 项单测）验证 `fallback_model_tier` 正常触发。
+
+---
+
+### `ISS-030`：【已知开放边界】局部否定词句法歧义 & 未见语言生态（Ruby/PHP/C#/Swift/Kotlin）与手写 `Makefile` 单测
+- **发现时间 / 场景**：2026-12-31，`e2e_blind_v1` 盲测（`v0.5.0-rc6` 整题通过率 `65.0%`，剩余 7 题未过）
+- **现象与风险**：
+  1. `blind-02`（`"抽干净点，但别动对外接口签名"`）中 `"别动"` 为局部约束，纯正则误判为全局只读；
+  2. Ruby / PHP / C# / Swift / Kotlin 5 个未见生态暂未内置语言规则，手写 `Makefile` 未纳入自动测试白名单。
+- **修复状态**：**刻意保留为已知边界（Open · Known Limitation）**——拒绝为刷盲测 100% 做临时特判，后续按需在插件化生态探测与真实 LLM 路由阶段演进。

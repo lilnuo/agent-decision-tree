@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -18,8 +19,30 @@ from adt.utils.expr import eval_condition
 from adt.utils.yaml_loader import load_yaml_file
 
 
+_READONLY_NEGATION_RE = re.compile(
+    r"(?:先别|不要|别|不)(?:动|改|修改|写|碰)(?:代码|仓库|文件|源码)?|只看|只帮我看"
+    r"|without\s+(?:changing|modifying|editing)|do\s+not\s+(?:modify|change|edit)|read[- ]only",
+    re.IGNORECASE,
+)
+_CONCEPT_EXPLAIN_RE = re.compile(
+    r"解释|讲清楚|讲一下|原理|概念|通俗|为什么.{0,12}(?:不能|会|要)|what\s+is\b|how\s+does\b|explain\b",
+    re.IGNORECASE,
+)
+_VALID_INTENTS = {
+    "fix_bug",
+    "refactor",
+    "implement",
+    "audit_arch",
+    "trace_flow",
+    "understand_repo",
+    "learn_concept",
+    "practice",
+    "summarize_notes",
+}
+
+
 def infer_signals(task_input: dict[str, Any]) -> dict[str, Any]:
-    """Deterministic <1ms signal extraction so simple routing requires 0 LLM calls."""
+    """Deterministic <1ms signal extraction with negation guards and explicit confidence tagging."""
     goal = str(task_input.get("user_goal", ""))
     low = goal.lower()
     repo_path = task_input.get("repo_path")
@@ -33,26 +56,66 @@ def infer_signals(task_input: dict[str, Any]) -> dict[str, Any]:
     ctx.setdefault("target_file_count", len(task_input.get("target_files", [])))
     ctx.setdefault("depth", "medium")
     ctx.setdefault("task_complexity", "medium")
-    ctx.setdefault("needs_design", any(tok in goal for tok in ("设计", "架构", "方案", "refactor")))
-    ctx.setdefault("needs_code_change", any(tok in goal for tok in ("实现", "修改", "修复", "写代码", "fix", "implement")))
-    ctx.setdefault("wants_practice", any(tok in goal for tok in ("练习", "出题", "测验", "quiz")))
-    ctx.setdefault("wants_notes", any(tok in goal for tok in ("笔记", "总结", "归档", "notes")))
+
+    readonly_negated = bool(_READONLY_NEGATION_RE.search(goal))
+    concept_without_repo = (not ctx["has_repo_path"]) and bool(_CONCEPT_EXPLAIN_RE.search(goal))
+
+    ctx.setdefault("needs_design", any(tok in low for tok in ("设计", "架构", "方案", "refactor")))
+    ctx.setdefault(
+        "needs_code_change",
+        False
+        if (readonly_negated or concept_without_repo)
+        else any(
+            tok in low
+            for tok in (
+                "实现",
+                "修改",
+                "修复",
+                "写代码",
+                "补丁",
+                "补个",
+                "加个",
+                "抽干净",
+                "fix",
+                "implement",
+                "patch",
+                "clean up",
+                "refactor",
+            )
+        ),
+    )
+    ctx.setdefault("wants_practice", any(tok in low for tok in ("练习", "出题", "测验", "quiz")))
+    ctx.setdefault("wants_notes", any(tok in low for tok in ("笔记", "总结", "归档", "notes")))
 
     if "intent" not in ctx or not ctx["intent"]:
-        if ctx["has_traceback"] or any(tok in low for tok in ("修bug", "修复", "排错", "fix", "debug", "bug")):
+        matched_high_conf = True
+        if ctx["has_traceback"]:
             ctx["intent"] = "fix_bug"
-        elif any(tok in low for tok in ("重构", "refactor")):
-            ctx["intent"] = "refactor"
-        elif any(tok in low for tok in ("实现", "修改", "改代码", "写代码", "开发", "implement")):
-            ctx["intent"] = "implement"
-        elif any(tok in low for tok in ("审计", "隐患", "技术债", "audit")):
-            ctx["intent"] = "audit_arch"
-        elif any(tok in low for tok in ("调用链", "源码", "精读", "trace")):
-            ctx["intent"] = "trace_flow"
-        elif any(tok in low for tok in ("分析", "项目", "结构", "仓库", "repo", "analyze")):
-            ctx["intent"] = "understand_repo"
-        else:
+        elif concept_without_repo:
             ctx["intent"] = "learn_concept"
+        elif readonly_negated:
+            ctx["intent"] = "audit_arch" if ctx["has_repo_path"] else "learn_concept"
+        elif any(tok in low for tok in ("修bug", "修复", "排错", "补丁", "fix", "debug", "bug", "patch", "502", "崩溃", "crash")):
+            ctx["intent"] = "fix_bug" if ctx["has_repo_path"] else "learn_concept"
+        elif any(tok in low for tok in ("重构", "抽干净", "整理重复", "refactor", "clean up", "dedup")):
+            ctx["intent"] = "refactor"
+        elif any(tok in low for tok in ("实现", "修改", "改代码", "写代码", "开发", "补个", "加个", "新增", "implement", "add a")):
+            ctx["intent"] = "implement"
+        elif any(tok in low for tok in ("审计", "隐患", "技术债", "锁竞争", "内存泄漏", "瓶颈", "audit", "bottleneck", "sluggish", "leak")):
+            ctx["intent"] = "audit_arch"
+        elif any(tok in low for tok in ("调用链", "源码", "精读", "主链路", "流转", "hot path", "walk me through", "trace")):
+            ctx["intent"] = "trace_flow"
+        elif any(tok in low for tok in ("分析", "项目", "结构", "仓库", "摸清", "repo", "analyze")):
+            ctx["intent"] = "understand_repo"
+        elif _CONCEPT_EXPLAIN_RE.search(goal) or any(tok in low for tok in ("学习", "教程", "learn", "tutorial")):
+            ctx["intent"] = "learn_concept"
+        else:
+            matched_high_conf = False
+            # Low confidence: never hijack a repo-scoped request into textbook learn_concept
+            ctx["intent"] = "understand_repo" if ctx["has_repo_path"] else "learn_concept"
+        ctx.setdefault("route_confidence", "high" if matched_high_conf else "low")
+    else:
+        ctx.setdefault("route_confidence", "high")
     return ctx
 
 
@@ -103,6 +166,51 @@ class BehaviorTreeEngine:
         node = dict(branches[first_key])
         node.setdefault("id", first_key)
         return "fallback_default", first_key, node
+
+    async def _route_async(
+        self,
+        ctx: dict[str, Any],
+        state: TaskState,
+    ) -> tuple[str, str, dict[str, Any]]:
+        """Hybrid router: <1ms deterministic rules first; falls back to fallback_model_tier when confidence is low."""
+        root = self.config.get("root", {})
+        if ctx.get("route_confidence") == "low":
+            fallback_tier = root.get("fallback_model_tier")
+            if fallback_tier and self.executor.mode not in ("local_deterministic", "host_bridge"):
+                router_cfg = {
+                    "id": "hybrid_router_fallback",
+                    "type": "agent",
+                    "role": "意图分类路由器",
+                    "model_tier": str(fallback_tier),
+                    "timeout_ms": 5000,
+                    "tools": [],
+                }
+                router_ctx = dict(ctx)
+                router_ctx["router_allowed_intents"] = sorted(_VALID_INTENTS)
+                try:
+                    res: ExecutorResult = await asyncio.wait_for(
+                        self.executor.execute(router_cfg, router_ctx, {}, state.blackboard),
+                        timeout=5.0,
+                    )
+                    state.total_llm_calls += res.llm_calls
+                    self._accumulate_tokens(state, res.tokens_used)
+                    self._accumulate_cost(state, res.estimated_cost_usd)
+                    classified = (res.data or {}).get("intent") if res.status == "ok" else None
+                    if isinstance(classified, str) and classified in _VALID_INTENTS:
+                        ctx["intent"] = classified
+                        if "needs_code_change" in (res.data or {}):
+                            ctx["needs_code_change"] = bool(res.data["needs_code_change"])
+                        if "needs_design" in (res.data or {}):
+                            ctx["needs_design"] = bool(res.data["needs_design"])
+                        _, target, node = self._route(ctx)
+                        return "fallback_llm_router", target, node
+                except (asyncio.TimeoutError, Exception):
+                    pass
+
+            _, target, node = self._route(ctx)
+            return "fallback_low_confidence", target, node
+
+        return self._route(ctx)
 
     def _accumulate_tokens(self, state: TaskState, tokens: int | None) -> None:
         if tokens is None:
@@ -625,7 +733,7 @@ class BehaviorTreeEngine:
             )
 
         t_route = time.perf_counter()
-        route_source, route_target, entry_node = self._route(ctx)
+        route_source, route_target, entry_node = await self._route_async(ctx, state)
         route_ms = round((time.perf_counter() - t_route) * 1000.0, 3)
         state.route_source = route_source
         state.route_target = route_target
@@ -635,7 +743,7 @@ class BehaviorTreeEngine:
                 node_type="router",
                 status="ok",
                 latency_ms=route_ms,
-                detail=f"{route_source} -> {route_target}",
+                detail=f"{route_source} -> {route_target} (confidence={ctx.get('route_confidence')}, intent={ctx.get('intent')})",
             )
         )
 

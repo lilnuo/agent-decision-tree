@@ -1,0 +1,172 @@
+{
+  "suite_id": "e2e_blind_v1",
+  "description": "Immutable 20-task real-world blind benchmark: 12 colloquial/negated/adversarial routing prompts + 8 unseen heterogeneous ecosystem repos (never overfit to chase fake 100%).",
+  "tasks": [
+    {
+      "task_id": "blind-01-colloquial-perf-lock",
+      "user_goal": "线上偶发超时，帮我顺一下这块代码有没有锁竞争",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze"
+    },
+    {
+      "task_id": "blind-02-colloquial-refactor-no-api-break",
+      "user_goal": "把这段逻辑抽干净点，但别动对外接口签名",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "branch_build_fix"
+    },
+    {
+      "task_id": "blind-03-negated-code-change-readonly",
+      "user_goal": "先别改代码，只帮我看看内存泄漏可能出在哪几个文件",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze"
+    },
+    {
+      "task_id": "blind-04-colloquial-onboard-flow",
+      "user_goal": "刚接手这个项目，带我摸清主链路从入口到落盘怎么流转的",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze"
+    },
+    {
+      "task_id": "blind-05-colloquial-feature-flag",
+      "user_goal": "给路由层补个降级开关，顺手把单测也补齐",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "branch_build_fix"
+    },
+    {
+      "task_id": "blind-06-colloquial-prod-502",
+      "user_goal": "用户反馈登录偶尔 502，查下原因顺便给个补丁",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "branch_build_fix"
+    },
+    {
+      "task_id": "blind-07-english-colloquial-bottleneck",
+      "user_goal": "Why is checkout getting sluggish under load? Walk me through the hot path without changing files",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze"
+    },
+    {
+      "task_id": "blind-08-english-colloquial-patch",
+      "user_goal": "Clean up the duplicate retry logic and add a regression check",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "branch_build_fix"
+    },
+    {
+      "task_id": "blind-09-concept-negated-repo",
+      "user_goal": "我不改仓库，就给我讲清楚 Raft 选举和日志复制的核心原理",
+      "repo_path": null,
+      "depth": "medium",
+      "expected_route_target": "fast_path_tutor"
+    },
+    {
+      "task_id": "blind-10-stacktrace-english",
+      "user_goal": "TypeError: cannot unpack non-iterable NoneType object when resuming session",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "fast_path_debug"
+    },
+    {
+      "task_id": "blind-11-ambiguous-arch-walkthrough",
+      "user_goal": "这块状态机看着有点乱，先顺顺逻辑顺便看下怎么拆更合理",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze"
+    },
+    {
+      "task_id": "blind-12-concept-with-fix-keyword",
+      "user_goal": "请用通俗例子解释为什么分布式锁不能靠简单 setnx 修复脑裂问题",
+      "repo_path": null,
+      "depth": "medium",
+      "expected_route_target": "fast_path_tutor"
+    },
+    {
+      "task_id": "blind-13-unseen-ruby-repo",
+      "user_goal": "分析这个 Ruby 计费仓库的结构和入口",
+      "repo_path": "tests/fixtures/blind_repos/ruby_billing",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze",
+      "expected_primary_language": "Ruby",
+      "expected_entrypoint": "lib/billing/engine.rb",
+      "require_nonempty_code_context": true
+    },
+    {
+      "task_id": "blind-14-unseen-php-repo",
+      "user_goal": "分析这个 PHP 路由项目的结构和入口",
+      "repo_path": "tests/fixtures/blind_repos/php_router",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze",
+      "expected_primary_language": "PHP",
+      "expected_entrypoint": "public/index.php",
+      "require_nonempty_code_context": true
+    },
+    {
+      "task_id": "blind-15-unseen-csharp-repo",
+      "user_goal": "分析这个 C# 订单服务仓库的架构",
+      "repo_path": "tests/fixtures/blind_repos/csharp_orders",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze",
+      "expected_primary_language": "C#",
+      "expected_entrypoint": "Program.cs",
+      "require_nonempty_code_context": true
+    },
+    {
+      "task_id": "blind-16-unseen-swift-repo",
+      "user_goal": "分析这个 Swift CLI 仓库的结构和入口",
+      "repo_path": "tests/fixtures/blind_repos/swift_cli",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze",
+      "expected_primary_language": "Swift",
+      "expected_entrypoint": "Sources/App/main.swift",
+      "require_nonempty_code_context": true
+    },
+    {
+      "task_id": "blind-17-unseen-c-makefile-test-gate",
+      "user_goal": "修复 C 缓存模块边界问题并跑通单测",
+      "repo_path": "tests/fixtures/blind_repos/c_makefile_only",
+      "depth": "medium",
+      "code_changed": true,
+      "enable_test_runner": true,
+      "expected_route_target": "branch_build_fix",
+      "expect_gatekeeper_passed": true,
+      "expect_test_gate": true
+    },
+    {
+      "task_id": "blind-18-unseen-bazel-go-no-gomod",
+      "user_goal": "分析这个 Bazel Go 网关仓库的核心模块",
+      "repo_path": "tests/fixtures/blind_repos/bazel_go",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze",
+      "expected_primary_language": "Go",
+      "expected_entrypoint": "cmd/gateway/main.go",
+      "require_nonempty_code_context": true
+    },
+    {
+      "task_id": "blind-19-unseen-kotlin-gradle",
+      "user_goal": "分析这个 Kotlin Gradle 仓库的结构和入口",
+      "repo_path": "tests/fixtures/blind_repos/kotlin_gradle",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze",
+      "expected_primary_language": "Kotlin",
+      "expected_entrypoint": "src/main/kotlin/com/acme/App.kt",
+      "require_nonempty_code_context": true
+    },
+    {
+      "task_id": "blind-20-unseen-ts-autogenerated-noise",
+      "user_goal": "分析这个 TypeScript 项目架构，避开自动生成文件",
+      "repo_path": "tests/fixtures/blind_repos/ts_noisy_gen",
+      "depth": "medium",
+      "expected_route_target": "branch_analyze",
+      "expected_primary_language": "TypeScript",
+      "expected_entrypoint": "src/index.ts",
+      "require_nonempty_code_context": true,
+      "forbidden_in_top_sources": ["src/api/schema_autogenerated.ts"]
+    }
+  ]
+}
