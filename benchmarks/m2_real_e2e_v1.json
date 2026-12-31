@@ -1,0 +1,125 @@
+{
+  "suite_id": "m2_real_e2e_v1",
+  "version": "1.0.0",
+  "description": "M2 real-LLM end-to-end A/B benchmark (single-agent direct vs ADT behavior-tree + deterministic gatekeeper) on concrete repository analysis and bug-fix planning tasks.",
+  "tasks": [
+    {
+      "id": "m2-01-entry-cli",
+      "category": "understand_repo",
+      "goal": "分析这个项目的 CLI 入口、核心子命令分发逻辑以及执行器构建方式",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_branch": "branch_analyze",
+      "expected_files": [
+        "src/adt/__main__.py"
+      ]
+    },
+    {
+      "id": "m2-02-tree-engine",
+      "category": "trace_flow",
+      "goal": "追踪行为树引擎从路由规则快筛到节点执行、并行分支、回退分支和最终 Gatekeeper 的完整调用链",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_branch": "branch_analyze",
+      "expected_files": [
+        "src/adt/engine/tree_engine.py",
+        "src/adt/engine/gatekeeper.py"
+      ]
+    },
+    {
+      "id": "m2-03-gateway-router",
+      "category": "audit_arch",
+      "goal": "审计多供应商 LLM 网关的硬门槛过滤、缓存感知有效成本定价与滑动窗口熔断实现",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_branch": "branch_analyze",
+      "expected_files": [
+        "src/adt/gateway/router.py",
+        "src/adt/gateway/telemetry.py"
+      ]
+    },
+    {
+      "id": "m2-04-secret-guard",
+      "category": "audit_arch",
+      "goal": "审计仓库工具层如何阻止路径越界、拦截 .env 和私钥文件读取、以及对 git diff 做密钥脱敏",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_branch": "branch_analyze",
+      "expected_files": [
+        "src/adt/tools/repo_tools.py"
+      ]
+    },
+    {
+      "id": "m2-05-artifact-offload",
+      "category": "trace_flow",
+      "goal": "分析大工具输出是如何通过 ArtifactManager 落盘卸载并在会话交接包中做去重瘦身的",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_branch": "branch_analyze",
+      "expected_files": [
+        "src/adt/engine/artifacts.py",
+        "src/adt/engine/session.py"
+      ]
+    },
+    {
+      "id": "m2-06-evolution-loop",
+      "category": "understand_repo",
+      "goal": "梳理离线自我迭代闭环中 Reflector、Evolver、Comparator 和 ExperienceLog 的职责边界与防回归护栏",
+      "repo_path": ".",
+      "depth": "deep",
+      "expected_branch": "branch_analyze",
+      "expected_files": [
+        "src/adt/evolution/reflector.py",
+        "src/adt/evolution/evolver.py",
+        "src/adt/evolution/comparator.py"
+      ]
+    },
+    {
+      "id": "m2-07-openai-executor",
+      "category": "audit_arch",
+      "goal": "评估 OpenAI 兼容执行器在超时控制、usage 提取与多供应商 Failover 时的潜在工程瓶颈",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_branch": "branch_analyze",
+      "expected_files": [
+        "src/adt/executors/openai_compat.py"
+      ]
+    },
+    {
+      "id": "m2-08-session-recovery",
+      "category": "fix_bug",
+      "goal": "设计并定位如果 host 会话在节点执行超时或进程崩溃中断后，如何保证原子落盘与幂等 resume 恢复",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_branch": "branch_build_fix",
+      "expected_files": [
+        "src/adt/engine/session.py",
+        "src/adt/engine/tree_engine.py"
+      ]
+    },
+    {
+      "id": "m2-09-test-fingerprint",
+      "category": "fix_bug",
+      "goal": "排查并说明工作区指纹单测复用机制在哪些情况下应该失效并强制重新运行安全单测",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_branch": "branch_build_fix",
+      "expected_files": [
+        "src/adt/tools/repo_tools.py",
+        "src/adt/engine/tree_engine.py"
+      ]
+    },
+    {
+      "id": "m2-10-proposal-only-guard",
+      "category": "fix_bug",
+      "goal": "检查默认 proposal_only 写盘护栏在哪些位置生效，确保编码节点不会在未授权时直接修改目标仓库",
+      "repo_path": ".",
+      "depth": "medium",
+      "expected_branch": "branch_build_fix",
+      "expected_files": [
+        "src/adt/executors/host_bridge.py",
+        "src/adt/tools/repo_tools.py"
+      ]
+    }
+  ]
+}
