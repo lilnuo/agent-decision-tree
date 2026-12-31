@@ -120,13 +120,14 @@ IDE Agent (MCP stdio) / CLI / API
 
 ## 实测状态（严格分账，严禁硬编）
 
-> 遵循 [`records/LEDGER.md`](records/LEDGER.md) 铁律：**离线确定性验证**与**真实 LLM 实测**严格分表标注，未实测维度一律标 `N/A`。
+> 遵循 [`records/LEDGER.md`](records/LEDGER.md) 铁律：**CI 确定性回归门禁**、**不可变盲测集（Held-out）**与**真实 LLM 实测**严格分表标注，绝不拿回归门禁的 100% 冒充真实泛化能力，未实测维度一律标 `N/A`。
 
 | 验证维度 | 模式 / 口径 | 实测结果 | 溯源记录 |
 | :--- | :--- | :--- | :--- |
-| 离线确定性基准（5 套） | `local`（零 API） | `analyze_v1` / `polyglot_v1` / `web_v1` / `build_fix_v1` / `gateway_routing_v1` 全绿 | [LEDGER.md](records/LEDGER.md) |
-| 真实仓库端到端排雷 | `host` + 16 跨语言真实仓库 | 单步 stdout `107.6KB -> 28.1KB` (`-73.9%`)；单测 `12.1s -> 4.6s` (`-62.1%`)；核心覆盖 `3 -> 9` 份；`.env` 0 泄露 | [op-0016](records/operations/op-0016-m1-e2e-reliability-security-artifacts-v050rc5.md) · [failures/](records/failures/README.md) |
-| 真实 LLM A/B 对照实验（M2） | `api`（真实模型） | `N/A（进行中，见 ROADMAP M2）` | [ROADMAP_v1.0.md](docs/ROADMAP_v1.0.md) |
+| **CI 确定性回归门禁**（62 单测 + 5 套 23 题） | `local`（零 API，防退化门禁） | `analyze_v1` / `polyglot_v1` / `web_v1` / `build_fix_v1` / `gateway_routing_v1` **100.0%**，单测 **62/62** | [LEDGER.md](records/LEDGER.md) |
+| **20 题不可变盲测集**（`e2e_blind_v1`） | `local`（12 口语/否定对抗 + 8 未见异构仓，零过拟合） | 路由 **`50.0% -> 95.0%`**（19/20）；整题通过率 **`20.0% -> 65.0%`**（13/20；剩余 7 题为局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile` 已知边界） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) · [rc5-vs-rc6](records/comparisons/engine-0.5.0-rc5-vs-rc6-blind.md) |
+| **真实仓库端到端排雷** | `host` + 16 跨语言真实仓库 | 单步 stdout `107.6KB -> 28.1KB`（`-73.9%`）；单测 `12.1s -> 4.6s`（`-62.1%`）；核心覆盖 `3 -> 9` 份；`.env` **0 泄露** | [op-0016](records/operations/op-0016-m1-e2e-reliability-security-artifacts-v050rc5.md) · [failures/](records/failures/README.md) |
+| **真实 LLM A/B 对照实验（M2）** | `api`（公网真实模型） | `N/A（待接入真实 API Key 后实测，见 ROADMAP M2）` | [ROADMAP_v1.0.md](docs/ROADMAP_v1.0.md) |
 
 ---
 
@@ -148,7 +149,7 @@ agent-decision-tree/
 │   └── utils/                 # YAML 加载器、表达式求值、Prompt 与路径解析
 ├── config/                    # 声明式 tree.yaml 与多供应商 providers.yaml
 ├── prompts/                   # 7 份专职节点 Markdown SOP
-├── benchmarks/                # 5 套只读基准测试集
+├── benchmarks/                # 5 套确定性回归门禁 + 1 套 20 题不可变盲测集 (`e2e_blind_v1.json`)
 ├── tests/                     # 全量单元测试（覆盖引擎、网关、进化、真实仓库排雷与 MCP）
 └── records/                   # 操作总台账、开发日志、ISS-XXX 问题表、失败样例库与原始 JSON
 ```
