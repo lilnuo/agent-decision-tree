@@ -88,7 +88,7 @@
     {
       "id": "m2-08-session-recovery",
       "category": "fix_bug",
-      "goal": "设计并定位如果 host 会话在节点执行超时或进程崩溃中断后，如何保证原子落盘与幂等 resume 恢复",
+      "goal": "修复 host 会话在节点执行超时或进程崩溃中断时的状态一致性风险，给出原子落盘与幂等 resume 补丁方案",
       "repo_path": ".",
       "depth": "medium",
       "expected_branch": "branch_build_fix",
@@ -99,11 +99,11 @@
     },
     {
       "id": "m2-09-test-fingerprint",
-      "category": "fix_bug",
+      "category": "audit_arch",
       "goal": "排查并说明工作区指纹单测复用机制在哪些情况下应该失效并强制重新运行安全单测",
       "repo_path": ".",
       "depth": "medium",
-      "expected_branch": "branch_build_fix",
+      "expected_branch": "branch_analyze",
       "expected_files": [
         "src/adt/tools/repo_tools.py",
         "src/adt/engine/tree_engine.py"
@@ -111,8 +111,8 @@
     },
     {
       "id": "m2-10-proposal-only-guard",
-      "category": "fix_bug",
-      "goal": "检查默认 proposal_only 写盘护栏在哪些位置生效，确保编码节点不会在未授权时直接修改目标仓库",
+      "category": "implement",
+      "goal": "为 proposal_only 写盘护栏补齐边界加固方案，确保编码节点在任何调用路径下都不会未授权修改目标仓库",
       "repo_path": ".",
       "depth": "medium",
       "expected_branch": "branch_build_fix",

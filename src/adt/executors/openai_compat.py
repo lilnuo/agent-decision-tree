@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -13,6 +14,20 @@ from typing import Any
 from adt.executors.base import ExecutorResult
 from adt.gateway.router import GatewayRouter, ProviderProfile, RoutingRequest
 from adt.utils.prompts import load_node_prompt
+
+_JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL | re.IGNORECASE)
+
+
+def parse_llm_json(content: str) -> dict[str, Any]:
+    """Parse strict JSON object from LLM text, tolerating optional markdown ```json fences."""
+    text = (content or "").strip()
+    m = _JSON_FENCE_RE.match(text)
+    if m:
+        text = m.group(1).strip()
+    parsed = json.loads(text)
+    if not isinstance(parsed, dict):
+        raise json.JSONDecodeError("Expected top-level JSON object", text, 0)
+    return parsed
 
 
 def _extract_usage(raw: dict[str, Any]) -> tuple[int | None, int | None, int | None, int | None]:
@@ -115,7 +130,8 @@ class OpenAICompatExecutor:
         agent_name = str(node_cfg.get("agent", node_id))
         role = str(node_cfg.get("role", node_id))
         tier = str(node_cfg.get("model_tier", "strong"))
-        timeout_s = float(node_cfg.get("timeout_ms", 30000)) / 1000.0
+        timeout_ms = task_input.get("timeout_ms") or node_cfg.get("timeout_ms", 30000)
+        timeout_s = float(timeout_ms) / 1000.0
 
         prompt_text, _ = load_node_prompt(node_id, agent_name=agent_name)
         system_prompt = (
@@ -152,7 +168,7 @@ class OpenAICompatExecutor:
         try:
             raw = await asyncio.to_thread(self._call_sync, model, messages, timeout_s)
             content = raw["choices"][0]["message"]["content"]
-            parsed = json.loads(content)
+            parsed = parse_llm_json(content)
             total_tok, prompt_tok, cached_tok, comp_tok = _extract_usage(raw)
             return ExecutorResult(
                 node_id=node_id,
@@ -214,7 +230,7 @@ class OpenAICompatExecutor:
                 timeout_s,
             )
             content = raw["choices"][0]["message"]["content"]
-            parsed = json.loads(content)
+            parsed = parse_llm_json(content)
             total_tok, prompt_tok, cached_tok, comp_tok = _extract_usage(raw)
             return {
                 "parsed": parsed,

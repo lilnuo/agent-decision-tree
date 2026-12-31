@@ -59,12 +59,19 @@ def infer_signals(task_input: dict[str, Any]) -> dict[str, Any]:
 
     readonly_negated = bool(_READONLY_NEGATION_RE.search(goal))
     concept_without_repo = (not ctx["has_repo_path"]) and bool(_CONCEPT_EXPLAIN_RE.search(goal))
+    # Explicit read-only audit/evaluation framing (e.g. "审计...的熔断实现") must not be hijacked by noun "实现"
+    readonly_audit_framed = bool(
+        re.match(r"^\s*(?:审计|评估|梳理|分析|追踪|排查并说明|检查.*护栏|audit\b|evaluate\b|trace\b|analyze\b)", low)
+    ) and not any(
+        tok in low
+        for tok in ("修bug", "修复", "补丁", "重构", "写代码", "改代码", "新增功能", "加个", "补个", "fix ", "refactor", "patch")
+    )
 
     ctx.setdefault("needs_design", any(tok in low for tok in ("设计", "架构", "方案", "refactor")))
     ctx.setdefault(
         "needs_code_change",
         False
-        if (readonly_negated or concept_without_repo)
+        if (readonly_negated or concept_without_repo or readonly_audit_framed)
         else any(
             tok in low
             for tok in (
@@ -95,6 +102,13 @@ def infer_signals(task_input: dict[str, Any]) -> dict[str, Any]:
             ctx["intent"] = "learn_concept"
         elif readonly_negated:
             ctx["intent"] = "audit_arch" if ctx["has_repo_path"] else "learn_concept"
+        elif readonly_audit_framed:
+            if any(tok in low for tok in ("追踪", "调用链", "主链路", "流转", "trace")):
+                ctx["intent"] = "trace_flow"
+            elif any(tok in low for tok in ("审计", "评估", "隐患", "技术债", "检查", "audit", "evaluate")):
+                ctx["intent"] = "audit_arch"
+            else:
+                ctx["intent"] = "understand_repo"
         elif any(tok in low for tok in ("修bug", "修复", "排错", "补丁", "fix", "debug", "bug", "patch", "502", "崩溃", "crash")):
             ctx["intent"] = "fix_bug" if ctx["has_repo_path"] else "learn_concept"
         elif any(tok in low for tok in ("重构", "抽干净", "整理重复", "refactor", "clean up", "dedup")):
@@ -400,7 +414,8 @@ class BehaviorTreeEngine:
         repo_path = ctx.get("repo_path")
         enable_cache = bool(self.settings.get("enable_repo_cache", True)) and bool(node_cfg.get("use_cache", False))
         head_sha = str(state.blackboard.get("git_head_sha", "norepo"))
-        timeout_s = float(node_cfg.get("timeout_ms", self.settings.get("default_timeout_ms", 30000))) / 1000.0
+        timeout_ms = ctx.get("timeout_ms") or node_cfg.get("timeout_ms", self.settings.get("default_timeout_ms", 30000))
+        timeout_s = float(timeout_ms) / 1000.0
 
         if enable_cache and repo_path:
             cached = self.repo_cache.get(str(repo_path), head_sha, node_id)

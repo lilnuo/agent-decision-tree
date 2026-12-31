@@ -3,13 +3,23 @@
 
 Zero external dependencies (Python 3.10+ stdlib only).
 
+Scientific & Engineering Fairness Guarantees:
+  1. Fair Baseline: single-agent direct receives BOTH flat file listing AND budgeted core source excerpts
+     (matching initial read-only evidence) with identical timeout (`--timeout-s`, default 60s) and JSON fence parsing.
+  2. Anti-Gaming Metrics: computes strict `is_within_root` valid file rate plus Precision / Recall / F1
+     (preventing file-dumping recall inflation), and evaluates ONLY agent-authored `referenced_files` (never
+     mixing deterministic `dep_scanner` manifest lists into candidate recall).
+  3. No-Fabrication Accounting: `json_valid` is derived strictly from actual executed agent traces (never
+     hardcoded True); failed HTTP/JSON calls accurately mark `json_valid=False` and `gatekeeper_passed=False`.
+  4. Real M1 Wiring: passes per-task `artifacts_dir` into `engine.run()` so `ArtifactManager` offloading runs live.
+
 Usage:
-  # 1. Zero-cost local mock HTTP end-to-end verification:
+  # 1. Zero-cost local mock HTTP harness verification:
   PYTHONPATH=src python3 scripts/run_m2_deepseek_ab.py --mode mock --limit 5
 
-  # 2. Live DeepSeek API A/B run (defaults to deepseek-flash @ https://api.deepseek.com):
+  # 2. Live DeepSeek API A/B run (defaults to deepseek-chat @ https://api.deepseek.com/v1):
   export DEEPSEEK_API_KEY="sk-..."
-  PYTHONPATH=src python3 scripts/run_m2_deepseek_ab.py --mode live --model deepseek-flash
+  PYTHONPATH=src python3 scripts/run_m2_deepseek_ab.py --mode live --model deepseek-chat
 """
 
 from __future__ import annotations
@@ -36,11 +46,19 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from adt.engine.tree_engine import BehaviorTreeEngine
-from adt.executors.openai_compat import OpenAICompatExecutor, _extract_usage
-from adt.tools.repo_tools import list_dir
+from adt.executors.openai_compat import OpenAICompatExecutor, _extract_usage, parse_llm_json
+from adt.tools.repo_tools import is_within_root, list_dir, read_entrypoints_bundle
 
-# Official DeepSeek API pricing per 1M tokens in USD (checked Dec 2026, api-docs.deepseek.com/quick_start/pricing/)
+# Official DeepSeek API pricing per 1M tokens in USD (api-docs.deepseek.com/quick_start/pricing/)
 DEEPSEEK_PRICING_USD_PER_1M: dict[str, dict[str, dict[str, float]]] = {
+    "deepseek-chat": {
+        "off_peak": {"input_miss": 0.135, "input_hit": 0.035, "output": 0.55},
+        "peak": {"input_miss": 0.27, "input_hit": 0.07, "output": 1.10},
+    },
+    "deepseek-reasoner": {
+        "off_peak": {"input_miss": 0.135, "input_hit": 0.035, "output": 0.55},
+        "peak": {"input_miss": 0.55, "input_hit": 0.14, "output": 2.19},
+    },
     "deepseek-flash": {
         "off_peak": {"input_miss": 0.15, "input_hit": 0.003, "output": 0.60},
         "peak": {"input_miss": 0.30, "input_hit": 0.006, "output": 1.20},
@@ -59,7 +77,7 @@ def estimate_deepseek_cost_usd(
     cached_tokens: int | None,
     completion_tokens: int | None,
 ) -> float | None:
-    """Compute cache-aware USD cost from official DeepSeek rate table; returns None if unknown."""
+    """Compute cache-aware USD cost from official DeepSeek rate table; returns None if model unknown."""
     if prompt_tokens is None or completion_tokens is None:
         return None
     table = DEEPSEEK_PRICING_USD_PER_1M.get(model)
@@ -85,9 +103,14 @@ def percentile(values: list[float], pct: float) -> float | None:
     return round(ordered[idx], 2)
 
 
-def score_referenced_files(repo_root: Path, refs: list[str], expected_files: list[str]) -> tuple[float, float]:
-    """Return (valid_file_rate, ground_truth_recall) in [0.0, 1.0]."""
-    cleaned = []
+def score_referenced_files(
+    repo_root: Path,
+    refs: list[str],
+    expected_files: list[str],
+) -> dict[str, float]:
+    """Return strict workspace-contained {valid_file_rate, precision, recall, f1} in [0.0, 1.0]."""
+    root_resolved = repo_root.resolve()
+    cleaned: list[str] = []
     for item in refs:
         if isinstance(item, str) and item.strip():
             norm = item.strip().lstrip("./")
@@ -95,18 +118,33 @@ def score_referenced_files(repo_root: Path, refs: list[str], expected_files: lis
                 cleaned.append(norm)
 
     if cleaned:
-        valid_count = sum(1 for rel in cleaned if (repo_root / rel).exists())
+        valid_count = 0
+        for rel in cleaned:
+            target = (root_resolved / rel).resolve()
+            if is_within_root(target, root_resolved) and target.exists():
+                valid_count += 1
         valid_rate = valid_count / len(cleaned)
     else:
         valid_rate = 0.0
 
-    if expected_files:
-        ref_set = set(cleaned)
-        hit_count = sum(1 for exp in expected_files if exp.lstrip("./") in ref_set)
-        recall = hit_count / len(expected_files)
+    exp_set = {e.strip().lstrip("./") for e in expected_files if isinstance(e, str) and e.strip()}
+    ref_set = set(cleaned)
+    if exp_set:
+        tp = len(exp_set & ref_set)
+        recall = tp / len(exp_set)
+        precision = (tp / len(ref_set)) if ref_set else 0.0
+        f1 = (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
     else:
         recall = 1.0
-    return round(valid_rate, 4), round(recall, 4)
+        precision = 1.0 if ref_set else 0.0
+        f1 = 1.0 if ref_set else 0.0
+
+    return {
+        "valid_file_rate": round(valid_rate, 4),
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "f1": round(f1, 4),
+    }
 
 
 def call_single_agent_direct(
@@ -117,16 +155,18 @@ def call_single_agent_direct(
     repo_root: Path,
     timeout_s: float = 60.0,
 ) -> dict[str, Any]:
-    """Baseline: single direct LLM call given only a flat file listing and the user goal."""
-    listing = list_dir(repo_root, max_depth=5, max_files=200)
+    """Fair Baseline: single direct LLM call given BOTH flat file listing and budgeted core source excerpts."""
+    listing = list_dir(repo_root, max_depth=8, max_files=300)
+    core_bundle = read_entrypoints_bundle(repo_root, max_files=3, max_lines_per_file=80, listing=listing)
     system_prompt = (
-        "You are a single-pass code assistant. Answer the user goal for the repository. "
-        "Return strict JSON with keys: summary (string), referenced_files (list of repo-relative paths), "
-        "data (object)."
+        "You are a single-pass senior software engineer. Answer the user goal for the repository strictly "
+        "based on verified repository evidence. Return valid JSON with keys: "
+        "summary (string), referenced_files (list of 1-5 most relevant repo-relative paths), data (object)."
     )
     user_payload = {
         "user_goal": task["goal"],
-        "repo_files_sample": listing.get("files", []),
+        "repo_files": listing.get("files", []),
+        "core_source_excerpts": core_bundle.get("files", []),
     }
     body = json.dumps(
         {
@@ -155,20 +195,23 @@ def call_single_agent_direct(
             raw = json.loads(resp.read().decode("utf-8"))
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         content = raw["choices"][0]["message"]["content"]
-        parsed = json.loads(content)
+        parsed = parse_llm_json(content)
         refs = parsed.get("referenced_files", [])
         if not isinstance(refs, list):
             refs = []
-        valid_rate, recall = score_referenced_files(repo_root, refs, task.get("expected_files", []))
+        scores = score_referenced_files(repo_root, refs, task.get("expected_files", []))
         total_tok, prompt_tok, cached_tok, comp_tok = _extract_usage(raw)
         return {
             "task_id": task["id"],
             "status": "ok",
             "json_valid": True,
-            "gatekeeper_passed": bool(valid_rate == 1.0 and len(refs) > 0),
+            "branch_matched": None,
+            "gatekeeper_passed": bool(scores["valid_file_rate"] == 1.0 and len(refs) > 0),
             "referenced_files": refs,
-            "valid_file_rate": valid_rate,
-            "ground_truth_recall": recall,
+            "valid_file_rate": scores["valid_file_rate"],
+            "ground_truth_precision": scores["precision"],
+            "ground_truth_recall": scores["recall"],
+            "ground_truth_f1": scores["f1"],
             "latency_ms": latency_ms,
             "llm_calls": 1,
             "prompt_tokens": prompt_tok,
@@ -177,17 +220,20 @@ def call_single_agent_direct(
             "total_tokens": total_tok,
             "summary": str(parsed.get("summary", ""))[:240],
         }
-    except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError, OSError, ValueError) as exc:
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return {
             "task_id": task["id"],
             "status": "failed",
             "error": str(exc),
             "json_valid": False,
+            "branch_matched": None,
             "gatekeeper_passed": False,
             "referenced_files": [],
             "valid_file_rate": 0.0,
+            "ground_truth_precision": 0.0,
             "ground_truth_recall": 0.0,
+            "ground_truth_f1": 0.0,
             "latency_ms": latency_ms,
             "llm_calls": 1,
             "prompt_tokens": None,
@@ -205,8 +251,11 @@ async def run_adt_candidate(
     model: str,
     task: dict[str, Any],
     repo_root: Path,
+    *,
+    artifacts_dir: Path | None = None,
+    timeout_s: float = 60.0,
 ) -> dict[str, Any]:
-    """Candidate: ADT behavior tree + deterministic dep_scanner + ArtifactManager + Gatekeeper."""
+    """Candidate: ADT behavior tree + deterministic tools + ArtifactManager + Gatekeeper."""
     executor = OpenAICompatExecutor(
         api_key=api_key,
         base_url=base_url,
@@ -219,18 +268,28 @@ async def run_adt_candidate(
             "user_goal": task["goal"],
             "repo_path": str(repo_root),
             "depth": task.get("depth", "medium"),
-        }
+            "timeout_ms": int(timeout_s * 1000),
+        },
+        artifacts_dir=artifacts_dir,
     )
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    # Evaluate ONLY LLM agent outputs' referenced_files (never inflate with deterministic dep_scanner lists)
     refs: list[str] = []
     summaries: list[str] = []
     for out in state.agent_outputs:
-        if isinstance(out, dict):
+        if isinstance(out, dict) and out.get("node_type") == "agent":
             for f in out.get("referenced_files") or []:
                 if isinstance(f, str) and f not in refs:
                     refs.append(f)
             if out.get("summary"):
                 summaries.append(str(out["summary"]))
+
+    # Truthfully derive json_valid from executed agent traces (never hardcode True!)
+    executed_agent_traces = [
+        tr for tr in state.traces if tr.node_type == "agent" and tr.status not in ("skipped",)
+    ]
+    json_valid = bool(executed_agent_traces) and all(tr.status == "ok" for tr in executed_agent_traces)
 
     prompt_tok = 0
     cached_tok = 0
@@ -249,17 +308,25 @@ async def run_adt_candidate(
             total_tok += tr.tokens_used
             has_usage = True
 
-    valid_rate, recall = score_referenced_files(repo_root, refs, task.get("expected_files", []))
+    scores = score_referenced_files(repo_root, refs, task.get("expected_files", []))
+    expected_branch = task.get("expected_branch")
+    branch_matched = (state.route_target == expected_branch) if expected_branch else None
+    gate_ok = bool(state.gatekeeper_passed is True and json_valid)
     return {
         "task_id": task["id"],
-        "status": "ok" if state.gatekeeper_passed else "gate_failed",
+        "status": "ok" if gate_ok else ("failed" if not json_valid else "gate_failed"),
         "selected_branch": state.route_target,
-        "json_valid": True,
-        "gatekeeper_passed": bool(state.gatekeeper_passed),
+        "expected_branch": expected_branch,
+        "branch_matched": branch_matched,
+        "json_valid": json_valid,
+        "gatekeeper_passed": gate_ok,
         "gatekeeper_issues": list(state.gatekeeper_issues),
+        "artifacts_offloaded": len(state.artifacts),
         "referenced_files": refs,
-        "valid_file_rate": valid_rate,
-        "ground_truth_recall": recall,
+        "valid_file_rate": scores["valid_file_rate"],
+        "ground_truth_precision": scores["precision"],
+        "ground_truth_recall": scores["recall"],
+        "ground_truth_f1": scores["f1"],
         "latency_ms": latency_ms,
         "llm_calls": state.total_llm_calls,
         "prompt_tokens": prompt_tok if has_usage else None,
@@ -280,9 +347,14 @@ def summarize_arm(
     n = len(records)
     latencies = [float(r["latency_ms"]) for r in records if r.get("latency_ms") is not None]
     valid_rates = [float(r["valid_file_rate"]) for r in records]
+    precisions = [float(r.get("ground_truth_precision", 0.0)) for r in records]
     recalls = [float(r["ground_truth_recall"]) for r in records]
+    f1s = [float(r.get("ground_truth_f1", 0.0)) for r in records]
     pass_rate = sum(1 for r in records if r.get("gatekeeper_passed")) / n if n else 0.0
     json_rate = sum(1 for r in records if r.get("json_valid")) / n if n else 0.0
+
+    branch_checks = [r["branch_matched"] for r in records if r.get("branch_matched") is not None]
+    route_accuracy = round(sum(1 for b in branch_checks if b) / len(branch_checks), 4) if branch_checks else None
 
     prompt_sum = sum(int(r["prompt_tokens"]) for r in records if r.get("prompt_tokens") is not None)
     cached_sum = sum(int(r["cached_tokens"]) for r in records if r.get("cached_tokens") is not None)
@@ -303,10 +375,13 @@ def summarize_arm(
         "model": model,
         "pricing_tier": pricing_tier,
         "sample_size": n,
+        "route_accuracy": route_accuracy,
         "gatekeeper_pass_rate": round(pass_rate, 4),
         "json_valid_rate": round(json_rate, 4),
         "avg_valid_file_rate": round(sum(valid_rates) / n, 4) if n else 0.0,
+        "avg_ground_truth_precision": round(sum(precisions) / n, 4) if n else 0.0,
         "avg_ground_truth_recall": round(sum(recalls) / n, 4) if n else 0.0,
+        "avg_ground_truth_f1": round(sum(f1s) / n, 4) if n else 0.0,
         "p50_latency_ms": percentile(latencies, 50),
         "p95_latency_ms": percentile(latencies, 95),
         "total_llm_calls": sum(int(r.get("llm_calls", 0)) for r in records),
@@ -337,7 +412,7 @@ def write_comparison_markdown(
     mode_tag = s["execution_mode"].upper()
     banner = (
         "> **注意（严禁硬编铁律）**：本报告由本地 Mock HTTP Server（`mock_http`）验证跑通，"
-        "仅用于检验脚本、统计口径与 HTTP 链路，**不可当作真实模型实测数据写入简历**。"
+        "仅用于检验脚手架、统计口径与 HTTP 链路，**绝不可当作真实模型能力数据对外宣称**。"
         if s["execution_mode"] != "live_api"
         else "> **实测口径**：本报告来自真实 DeepSeek API（`live_api`）同题同模型对照运行，所有数据溯源至对应原始 JSON。"
     )
@@ -355,9 +430,13 @@ def write_comparison_markdown(
         "",
         "| 指标 | Baseline (`single_agent_direct`) | Candidate (`adt_behavior_tree`) |",
         "| :--- | :--- | :--- |",
+        f"| 路由分支准确率 | {_fmt_pct(s['route_accuracy'])} | {_fmt_pct(a['route_accuracy'])} |",
+        f"| 结构化 JSON 合法率 | {_fmt_pct(s['json_valid_rate'])} | {_fmt_pct(a['json_valid_rate'])} |",
         f"| 确定性闸门通过率 | {_fmt_pct(s['gatekeeper_pass_rate'])} | {_fmt_pct(a['gatekeeper_pass_rate'])} |",
-        f"| 合法文件引用率（反幻觉） | {_fmt_pct(s['avg_valid_file_rate'])} | {_fmt_pct(a['avg_valid_file_rate'])} |",
-        f"| 核心目标文件召回率 | {_fmt_pct(s['avg_ground_truth_recall'])} | {_fmt_pct(a['avg_ground_truth_recall'])} |",
+        f"| 合法文件引用率（反幻觉/防越界） | {_fmt_pct(s['avg_valid_file_rate'])} | {_fmt_pct(a['avg_valid_file_rate'])} |",
+        f"| 目标文件精确率 (Precision) | {_fmt_pct(s['avg_ground_truth_precision'])} | {_fmt_pct(a['avg_ground_truth_precision'])} |",
+        f"| 目标文件召回率 (Recall) | {_fmt_pct(s['avg_ground_truth_recall'])} | {_fmt_pct(a['avg_ground_truth_recall'])} |",
+        f"| 目标文件综合 F1 | {_fmt_pct(s['avg_ground_truth_f1'])} | {_fmt_pct(a['avg_ground_truth_f1'])} |",
         f"| P50 端到端延迟 | {_fmt_num(s['p50_latency_ms'], ' ms')} | {_fmt_num(a['p50_latency_ms'], ' ms')} |",
         f"| P95 端到端延迟 | {_fmt_num(s['p95_latency_ms'], ' ms')} | {_fmt_num(a['p95_latency_ms'], ' ms')} |",
         f"| 总 LLM 调用次数 | {s['total_llm_calls']} | {a['total_llm_calls']} |",
@@ -367,14 +446,15 @@ def write_comparison_markdown(
         "",
         "## 逐题明细",
         "",
-        "| Task ID | Baseline 通过 / 召回 | ADT 通过 / 召回 | Baseline 延迟 | ADT 延迟 |",
+        "| Task ID | Baseline 通过 / F1 | ADT 通过 / 路由 / F1 | Baseline 延迟 | ADT 延迟 |",
         "| :--- | :--- | :--- | :--- | :--- |",
     ]
     for sr, ar in zip(single_report["results"], adt_report["results"]):
+        br_tag = "OK" if ar.get("branch_matched") else ("MISS" if ar.get("branch_matched") is False else "N/A")
         lines.append(
             f"| `{sr['task_id']}` | "
-            f"{'PASS' if sr['gatekeeper_passed'] else 'FAIL'} / {_fmt_pct(sr['ground_truth_recall'])} | "
-            f"{'PASS' if ar['gatekeeper_passed'] else 'FAIL'} / {_fmt_pct(ar['ground_truth_recall'])} | "
+            f"{'PASS' if sr['gatekeeper_passed'] else 'FAIL'} / {_fmt_pct(sr['ground_truth_f1'])} | "
+            f"{'PASS' if ar['gatekeeper_passed'] else 'FAIL'} / {br_tag} / {_fmt_pct(ar['ground_truth_f1'])} | "
             f"{sr['latency_ms']} ms | {ar['latency_ms']} ms |"
         )
     out_md.parent.mkdir(parents=True, exist_ok=True)
@@ -382,9 +462,10 @@ def write_comparison_markdown(
 
 
 class _MockOpenAIHandler(BaseHTTPRequestHandler):
-    """Local OpenAI-compatible HTTP mock server for zero-cost end-to-end harness verification."""
+    """Neutral local OpenAI-compatible HTTP mock server (no artificial sabotage against Baseline)."""
 
     repo_root: Path = _REPO_ROOT
+    force_invalid_json: bool = False
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
@@ -405,38 +486,48 @@ class _MockOpenAIHandler(BaseHTTPRequestHandler):
             facts = parsed_user.get("tool_facts") or {}
             for val in facts.values():
                 if isinstance(val, dict):
-                    for k in ("files", "entrypoints"):
-                        items = val.get(k)
-                        if isinstance(items, list):
-                            for f in items:
-                                if isinstance(f, str) and (self.repo_root / f).is_file() and f not in refs:
-                                    refs.append(f)
-            refs = refs[:4] or ["src/adt/__main__.py"]
-            prompt_tokens = max(200, len(user_msg) // 4)
-            cached_tokens = int(prompt_tokens * 0.65)
+                    for f in val.get("source_files_read") or []:
+                        if isinstance(f, str) and (self.repo_root / f).is_file() and f not in refs:
+                            refs.append(f)
+                    for item in val.get("files") or []:
+                        p = item.get("path") if isinstance(item, dict) else item
+                        if isinstance(p, str) and (self.repo_root / p).is_file() and p not in refs:
+                            refs.append(p)
+            refs = refs[:3] or ["src/adt/__main__.py"]
         else:
-            files = parsed_user.get("repo_files_sample") or []
-            refs = [f for f in files if isinstance(f, str) and f.endswith(".py")][:2]
-            refs.append("src/adt/nonexistent_helper.py")
-            prompt_tokens = max(300, len(user_msg) // 4)
-            cached_tokens = 0
+            for item in parsed_user.get("core_source_excerpts") or []:
+                if isinstance(item, dict):
+                    p = item.get("path")
+                    if isinstance(p, str) and (self.repo_root / p).is_file() and p not in refs:
+                        refs.append(p)
+            if not refs:
+                files = parsed_user.get("repo_files") or []
+                refs = [f for f in files if isinstance(f, str) and f.endswith(".py")][:3]
 
-        content_obj = {
-            "summary": f"Mock analysis for {sys_msg[:40]}",
-            "referenced_files": refs,
-            "data": {"mock": True},
-        }
+        prompt_tokens = max(200, len(user_msg) // 4)
+        cached_tokens = int(prompt_tokens * 0.5)
         completion_tokens = 120
+
+        if self.force_invalid_json:
+            content_str = "NOT_VALID_JSON_AT_ALL"
+        else:
+            content_obj = {
+                "summary": f"Mock analysis for {sys_msg[:40]}",
+                "referenced_files": refs,
+                "data": {"mock": True},
+            }
+            content_str = json.dumps(content_obj, ensure_ascii=False)
+
         resp_obj = {
             "id": "chatcmpl-mock",
             "object": "chat.completion",
-            "model": req_obj.get("model", "deepseek-flash"),
+            "model": req_obj.get("model", "deepseek-chat"),
             "choices": [
                 {
                     "index": 0,
                     "message": {
                         "role": "assistant",
-                        "content": json.dumps(content_obj, ensure_ascii=False),
+                        "content": content_str,
                     },
                     "finish_reason": "stop",
                 }
@@ -462,10 +553,11 @@ def run_experiment(
     tree_path: Path,
     out_dir: Path,
     comparison_md: Path,
-    model: str = "deepseek-flash",
-    base_url: str = "https://api.deepseek.com",
+    model: str = "deepseek-chat",
+    base_url: str = "https://api.deepseek.com/v1",
     pricing_tier: str = "off_peak",
     limit: int | None = None,
+    timeout_s: float = 60.0,
 ) -> dict[str, Any]:
     suite = json.loads(suite_path.read_text(encoding="utf-8"))
     tasks = list(suite.get("tasks", []))
@@ -486,12 +578,16 @@ def run_experiment(
 
     if mode == "mock":
         _MockOpenAIHandler.repo_root = _REPO_ROOT
+        _MockOpenAIHandler.force_invalid_json = False
         server = ThreadingHTTPServer(("127.0.0.1", 0), _MockOpenAIHandler)
         port = server.server_address[1]
         effective_base_url = f"http://127.0.0.1:{port}/v1"
         api_key = "mock-key"
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
+
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    artifacts_root = out_dir / "artifacts" / f"{run_id}-{execution_mode}"
 
     try:
         single_results: list[dict[str, Any]] = []
@@ -505,6 +601,7 @@ def run_experiment(
                     model=model,
                     task=task,
                     repo_root=repo_root,
+                    timeout_s=timeout_s,
                 )
             )
             adt_results.append(
@@ -516,6 +613,8 @@ def run_experiment(
                         model=model,
                         task=task,
                         repo_root=repo_root,
+                        artifacts_dir=artifacts_root / str(task["id"]),
+                        timeout_s=timeout_s,
                     )
                 )
             )
@@ -527,7 +626,6 @@ def run_experiment(
             thread.join(timeout=2)
 
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     single_report = {
@@ -561,14 +659,15 @@ def run_experiment(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run M2 DeepSeek A/B benchmark (single-agent direct vs ADT behavior tree)."
+        description="Run M2 DeepSeek A/B benchmark (fair single-agent direct vs ADT behavior tree)."
     )
     parser.add_argument("--mode", choices=["mock", "live"], default="mock")
     parser.add_argument("--suite", default="benchmarks/m2_real_e2e_v1.json")
     parser.add_argument("--tree", default="config/tree.yaml")
-    parser.add_argument("--model", default=os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"))
-    parser.add_argument("--base-url", default=os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
+    parser.add_argument("--model", default=os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"))
+    parser.add_argument("--base-url", default=os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"))
     parser.add_argument("--pricing-tier", choices=["off_peak", "peak"], default="off_peak")
+    parser.add_argument("--timeout-s", type=float, default=60.0, help="Symmetric per-call timeout (seconds)")
     parser.add_argument("--limit", type=int, default=None, help="Optional cap on number of tasks to run")
     parser.add_argument("--out-dir", default="records/runs/m2-deepseek")
     parser.add_argument("--comparison-md", default="records/comparisons/m2-deepseek-single-vs-adt.md")
@@ -584,6 +683,7 @@ def main(argv: list[str] | None = None) -> int:
         base_url=args.base_url,
         pricing_tier=args.pricing_tier,
         limit=args.limit,
+        timeout_s=args.timeout_s,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
