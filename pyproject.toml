@@ -4,17 +4,36 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-decision-tree"
-version = "0.5.0rc5"
-description = "Lightweight, decoupled behavior-decision-tree multi-agent framework with self-iteration and no-fabrication comparison."
+version = "0.6.0"
+description = "Zero-dependency behavior-decision-tree orchestration, MCP server, and multi-provider LLM gateway for controlled repo analysis and bug-fix workflows."
 readme = "README.md"
+license = {text = "MIT"}
 requires-python = ">=3.10"
+keywords = ["ai-agents", "behavior-tree", "mcp", "llm-gateway", "code-analysis"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
 dependencies = []
 
 [project.optional-dependencies]
 yaml = ["PyYAML>=6.0"]
+
+[project.urls]
+Homepage = "https://github.com/lilnuo/agent-decision-tree"
+Repository = "https://github.com/lilnuo/agent-decision-tree"
+Issues = "https://github.com/lilnuo/agent-decision-tree/issues"
 
 [project.scripts]
 adt = "adt.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+adt = ["defaults/*.yaml", "defaults/*.example", "defaults/prompts/*.md"]
