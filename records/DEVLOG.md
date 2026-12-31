@@ -148,3 +148,21 @@
 ### Phase 12：4 个极端异构开源仓库压测与 `v0.5.0-rc4` 收口（`op-0015`）
 - **专打死穴补齐基数**：拉取 `google/gson`（Java 7 层深目录）、`fmtlib/fmt`（C++ CMake）、`colinhacks/zod`（TS `packages/*` Monorepo）与 `modelcontextprotocol/servers`（TS+Py 混合仓），当场炸出 `ISS-021` ~ `ISS-023`（`max_depth=4` 把 Java 截瞎、纯库项目多 `README.md` 占满源码槽、`packages/bench` 与 `packages/docs-v3` 抢槽、`support/build.gradle` 污染技术栈）。
 - **修完原地复测全绿**：`google/gson` Java 识别 `2 -> 79` 并读出核心源码、`colinhacks/zod` 精准锁定 `packages/zod/src/index.ts`、`fmtlib/fmt` 读满 3 份核心 C++ 文件并识别 `ctest`。累计 **16 个跨 8 大生态真实仓库** 全部过关，总单测 **`45/45`**，5 套基准全 **100.0%**。静态工具层压测正式收口，可平稳转入 `ROADMAP_v1.0.md` 的端到端阶段（M1/M2）。
+
+---
+
+### Phase 13：首次真仓端到端实战排雷 + M1 工程级可靠性全量收口（`v0.5.0-rc5`, `op-0016`）
+- **先拿真仓裸跑炸出 5 条离线单测测不到的真雷（`ISS-024` ~ `ISS-028`）**：
+  - 在真实工作区 `memory-vault`（含 5 文件 `+1158/-58` 未提交改动 + 真 `unittest`）走通 `branch_analyze --depth deep` 与 `branch_build_fix` 两条完整 `host` 端到端链路，并审计 `CQUPT-auto-c-train`（含 `M .env`），当场抓出：
+    1. **P0 安全漏洞**：`git_diff_summary` 绕过 `ISS-016` 裸吐 `.env` 明文；`read_file_safe`/`gatekeeper` 存在 `str.startswith` 前缀碰撞；`_is_safe_test_cmd` 未拦 `python3 -c` / `node -e` / `go run`；
+    2. **上下文爆炸与静默丢信息**：Step 2 (`debugger`) 单步 stdout 因 3x~7x 重复膨胀到 **`107,566 B`**，同时 467 行真实 diff 被截断在 120 行且未落盘 artifact；
+    3. **下游盲目复读**：`repo_mapper -> code_reader -> auditor` 连读 3 遍相同 3 个文件的 60 行 import 头，漏读核心 `lib/store.py` / `lib/facets.py`；
+    4. **单测白跑 3 遍**：同工作区未改盘却跑了 3 遍 4 秒 `unittest`（总 `12.1s`），且 `final_gatekeeper` 耗时未入 `traces`；
+    5. **状态与崩溃恢复缺口**：暂停态误报 `gatekeeper_passed: True`，`HostSessionStore` 裸写非原子且无中途异常断点保护。
+- **一次性工程级打穿并真仓原样复测**：
+  - 落地 `src/adt/engine/artifacts.py`（原子写盘 + 大输出自动落盘 `.adt/sessions/<sid>/artifacts/`）、严格路径/命令/diff 密钥防线、跨步靶向读盘（含 `--next-files`/`--next-query`）、`working_tree_fingerprint()` 安全单测复用、`on_checkpoint` 异常中断可幂等 `resume`，并建立 `records/failures/` 首批 3 条真实脱敏失败样例。
+  - **同仓同链路前后实测结果**：
+    - `branch_build_fix` Step 2 stdout：**`107.6 KB -> 28.1 KB`（`-73.9%`）**；完整 467 行 diff（`39.1 KB`）与完整测试日志自动落盘；总测试耗时 **`12.15s -> 4.60s`（`-62.1%`）**；
+    - `branch_analyze` 峰值 stdout：**`58.4 KB -> 22.6 KB`（`-61.3%`）**；覆盖不重复核心文件 **`3 -> 9` 份（`3.0x`）**；
+    - `CQUPT-auto-c-train` `.env` 密钥泄露：**`0`**；总单测 **`53/53`** 全绿；5 套不可变只读基准全 **`100.0%`**。
+  - **M1 工程级可靠性正式达标收口**，接下来可推进 M2（真实模型对照评测集）与 M3（CLI 打包与公开发布版 README）。

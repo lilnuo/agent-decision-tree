@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -190,6 +191,15 @@ SECRET_SAFE_TEMPLATES = {".env.example", ".env.sample", ".env.template", ".env.d
 SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
 
 
+def is_within_root(target: Path, root: Path) -> bool:
+    """Strict path containment check immune to prefix collisions (e.g. /repo vs /repo_evil)."""
+    try:
+        target.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
 def _is_secret_file(rel: str) -> bool:
     name = Path(rel).name.lower()
     if name in SECRET_SAFE_TEMPLATES:
@@ -199,6 +209,85 @@ def _is_secret_file(rel: str) -> bool:
     if name.startswith(".env."):
         return True
     return name.endswith(SECRET_SUFFIXES)
+
+
+INLINE_SECRET_PATTERNS = [
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b"),
+]
+
+
+def _redact_inline_secrets(text: str) -> tuple[str, int]:
+    """Defense-in-depth redaction for private keys or API tokens appearing inside diff lines."""
+    count = 0
+    lines_out: list[str] = []
+    in_priv_key = False
+    for line in text.splitlines():
+        if "-----BEGIN " in line and "PRIVATE KEY-----" in line:
+            in_priv_key = True
+            count += 1
+            lines_out.append("[REDACTED_PRIVATE_KEY_BLOCK]")
+            continue
+        if in_priv_key:
+            if "-----END " in line and "PRIVATE KEY-----" in line:
+                in_priv_key = False
+            continue
+        redacted = line
+        for pat in INLINE_SECRET_PATTERNS[1:]:
+            new_line, n = pat.subn("[REDACTED_SECRET]", redacted)
+            if n:
+                count += n
+                redacted = new_line
+        lines_out.append(redacted)
+    return "\n".join(lines_out), count
+
+
+def working_tree_fingerprint(repo_path: str | Path | None) -> str:
+    """Fast deterministic fingerprint of HEAD + dirty/untracked file mtimes & sizes for safe test reuse."""
+    if not repo_path:
+        return "norepo"
+    root = Path(repo_path).resolve()
+    if not root.exists():
+        return "missing"
+    head = git_head_sha(root)
+    hasher = hashlib.sha256()
+    hasher.update(f"head:{head}\n".encode("utf-8"))
+    if head not in ("norepo", "missing", "nogit"):
+        try:
+            st = subprocess.run(
+                ["git", "status", "--porcelain", "-uall"],
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            for raw_line in sorted(st.stdout.splitlines()):
+                hasher.update((raw_line + "\n").encode("utf-8"))
+                if len(raw_line) >= 4:
+                    rel = raw_line[3:].strip()
+                    if " -> " in rel:
+                        rel = rel.split(" -> ", 1)[1].strip()
+                    p = (root / rel).resolve()
+                    if is_within_root(p, root) and p.is_file():
+                        try:
+                            stat = p.stat()
+                            hasher.update(f"{rel}:{stat.st_size}:{stat.st_mtime_ns}\n".encode("utf-8"))
+                        except OSError:
+                            pass
+            return hasher.hexdigest()[:16]
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # Non-git fallback: hash top-level + shallow file stats
+    listing = list_dir(root, max_depth=4, max_files=200)
+    for rel in listing.get("files", []):
+        p = root / rel
+        try:
+            stat = p.stat()
+            hasher.update(f"{rel}:{stat.st_size}:{stat.st_mtime_ns}\n".encode("utf-8"))
+        except OSError:
+            pass
+    return hasher.hexdigest()[:16]
 
 SYMBOL_PATTERNS = [
     re.compile(r"^\s*(?:func|type)\s+[A-Za-z0-9_\(\)\*\s]+"),
@@ -424,10 +513,23 @@ def detect_entrypoints(repo_path: str | Path, listing: dict[str, Any] | None = N
     }
 
 
-def read_file_safe(repo_path: str | Path, rel_path: str, max_lines: int = 60) -> dict[str, Any]:
+def read_file_safe(
+    repo_path: str | Path,
+    rel_path: str,
+    max_lines: int = 80,
+    start_line: int = 1,
+) -> dict[str, Any]:
     root = Path(repo_path).resolve()
     target = (root / rel_path).resolve()
-    if not str(target).startswith(str(root)) or not target.is_file():
+    if not is_within_root(target, root):
+        return {
+            "path": rel_path,
+            "exists": False,
+            "blocked": True,
+            "reason": "outside_workspace",
+            "content": "",
+        }
+    if not target.is_file():
         return {"path": rel_path, "exists": False, "content": ""}
     if _is_secret_file(rel_path):
         return {
@@ -438,11 +540,17 @@ def read_file_safe(repo_path: str | Path, rel_path: str, max_lines: int = 60) ->
             "content": "",
         }
     lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    total = len(lines)
+    start_idx = max(0, start_line - 1)
+    end_idx = min(total, start_idx + max_lines)
+    shown_lines = lines[start_idx:end_idx]
     return {
         "path": rel_path,
         "exists": True,
-        "total_lines": len(lines),
-        "content": "\n".join(lines[:max_lines]),
+        "total_lines": total,
+        "lines_shown": f"{start_idx + 1}-{end_idx}" if shown_lines else "0-0",
+        "truncated": end_idx < total,
+        "content": "\n".join(shown_lines),
     }
 
 
@@ -460,16 +568,48 @@ def read_entrypoints_bundle(
     repo_path: str | Path,
     candidate_paths: list[str] | None = None,
     max_files: int = 3,
-    max_lines_per_file: int = 50,
+    max_lines_per_file: int = 80,
     listing: dict[str, Any] | None = None,
+    priority_paths: list[str] | None = None,
+    exclude_paths: list[str] | None = None,
+    explicit_paths: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Reads top verified core code entrypoints (demoting tools/examples/boilerplate/markup dumps)."""
+    """Reads top verified core code files (supports explicit_paths, upstream priority_paths, and unread progression)."""
+    root = Path(repo_path).resolve()
+    excluded = set(exclude_paths or [])
     paths = list(candidate_paths or [])
     if not paths:
         ep = detect_entrypoints(repo_path, listing=listing)
         paths = ep["code_entrypoints"] or ep["doc_entrypoints"]
 
-    # Prefer handwritten CODE entrypoints first (never let doc README.md files fill source slots ahead of real code!)
+    selected: list[str] = []
+
+    # 0. Explicit user/host-requested files (--next-files) always take top priority even if read earlier
+    for rel in explicit_paths or []:
+        if len(selected) >= max_files:
+            break
+        if rel in selected or _is_secret_file(rel) or _is_bundled_or_generated(rel):
+            continue
+        target = (root / rel).resolve()
+        if is_within_root(target, root) and target.is_file():
+            selected.append(rel)
+
+    # 1. Upstream referenced_files (unread code files first)
+    for rel in priority_paths or []:
+        if len(selected) >= max_files:
+            break
+        if (
+            rel in selected
+            or rel in excluded
+            or _is_secret_file(rel)
+            or _is_bundled_or_generated(rel)
+        ):
+            continue
+        target = (root / rel).resolve()
+        if is_within_root(target, root) and target.is_file() and Path(rel).suffix.lower() in EXT_TO_LANG:
+            selected.append(rel)
+
+    # 2. Prefer handwritten CODE entrypoints first (unread first, never letting doc README.md displace real code)
     core_code_entries = [
         p
         for p in paths
@@ -491,8 +631,13 @@ def read_entrypoints_bundle(
         for p in paths
         if _is_aux_path(p) and not _is_bundled_or_generated(p) and not _is_secret_file(p)
     ]
-    selected: list[str] = list(core_code_entries[:max_files])
+    for p in core_code_entries:
+        if len(selected) >= max_files:
+            break
+        if p not in selected and p not in excluded:
+            selected.append(p)
 
+    # 3. Fill remaining slots with unread core source files from listing
     if len(selected) < max_files and listing:
         core_sources = [
             f
@@ -503,10 +648,11 @@ def read_entrypoints_bundle(
             and not _is_secret_file(f)
             and "test" not in Path(f).name.lower()
             and f not in selected
+            and f not in excluded
         ]
         # Rank real programming modules above non-entrypoint markup/HTML dumps & __init__.py/_private helpers (ISS-014),
         # and boost files matching the repository's own core package/class name (e.g. Gson.java, fmt.h, zod) (ISS-022)
-        repo_name = Path(repo_path).resolve().name
+        repo_name = root.name
         core_sources.sort(
             key=lambda p: (
                 1 if EXT_TO_LANG.get(Path(p).suffix.lower()) in MARKUP_OR_STYLE_LANGS else 0,
@@ -520,6 +666,16 @@ def read_entrypoints_bundle(
             if len(selected) >= max_files:
                 break
             selected.append(src)
+
+    # 4. If excluded files exhausted all unread code files, allow fallback to remaining priority/core code entries
+    if len(selected) < max_files and excluded:
+        for p in list(priority_paths or []) + core_code_entries:
+            if len(selected) >= max_files:
+                break
+            if p not in selected and not _is_secret_file(p) and not _is_bundled_or_generated(p):
+                target = (root / p).resolve()
+                if is_within_root(target, root) and target.is_file():
+                    selected.append(p)
 
     for fallback_path in core_doc_entries + aux_entries:
         if len(selected) >= max_files:
@@ -642,8 +798,40 @@ ALLOWED_TEST_BINARIES = {
 SHELL_META_CHARS = {";", "|", "&", "`", "$", ">", "<", "\n", "\r"}
 
 
-def git_diff_summary(repo_path: str | Path, max_diff_lines: int = 120) -> dict[str, Any]:
-    """Deterministic git working-tree & diff summary with safe fallback for non-git dirs."""
+def _filter_secret_diff_hunks(raw_diff: str) -> tuple[str, list[str]]:
+    """Strip any git diff hunk belonging to a secret file (defense-in-depth for ISS-024)."""
+    kept_blocks: list[str] = []
+    redacted_paths: list[str] = []
+    current_lines: list[str] = []
+    current_secret = False
+
+    def _flush() -> None:
+        if current_lines and not current_secret:
+            kept_blocks.extend(current_lines)
+
+    for line in raw_diff.splitlines():
+        if line.startswith("diff --git "):
+            _flush()
+            current_lines = [line]
+            parts = line.split()
+            paths_in_hdr = [p[2:] for p in parts[2:4] if p.startswith(("a/", "b/"))]
+            current_secret = any(_is_secret_file(p) for p in paths_in_hdr)
+            if current_secret:
+                for p in paths_in_hdr:
+                    if _is_secret_file(p) and p not in redacted_paths:
+                        redacted_paths.append(p)
+        else:
+            current_lines.append(line)
+    _flush()
+    return "\n".join(kept_blocks), redacted_paths
+
+
+def git_diff_summary(
+    repo_path: str | Path,
+    max_diff_lines: int = 120,
+    include_full_diff: bool = False,
+) -> dict[str, Any]:
+    """Deterministic git working-tree & diff summary with secret-file exclusion & safe fallback."""
     root = Path(repo_path).resolve()
     head_sha = git_head_sha(root)
     if head_sha in ("norepo", "missing", "nogit"):
@@ -665,16 +853,26 @@ def git_diff_summary(repo_path: str | Path, max_diff_lines: int = 120) -> dict[s
             check=False,
         )
         changed: list[str] = []
+        redacted_secret_files: list[str] = []
         for raw_line in st.stdout.splitlines():
             if len(raw_line) >= 4:
-                path_part = raw_line[3:].strip()
+                path_part = raw_line[3:].strip().strip('"')
                 if " -> " in path_part:
-                    path_part = path_part.split(" -> ", 1)[1].strip()
-                if path_part:
-                    changed.append(path_part)
+                    path_part = path_part.split(" -> ", 1)[1].strip().strip('"')
+                if not path_part:
+                    continue
+                if _is_secret_file(path_part):
+                    if path_part not in redacted_secret_files:
+                        redacted_secret_files.append(path_part)
+                    continue
+                changed.append(path_part)
+
+        exclude_specs = [f":(exclude){p}" for p in redacted_secret_files]
+        stat_cmd = ["git", "diff", "--stat"] + (["--", "."] + exclude_specs if exclude_specs else [])
+        diff_cmd = ["git", "diff", "--unified=2"] + (["--", "."] + exclude_specs if exclude_specs else [])
 
         stat_proc = subprocess.run(
-            ["git", "diff", "--stat"],
+            stat_cmd,
             cwd=str(root),
             capture_output=True,
             text=True,
@@ -682,24 +880,48 @@ def git_diff_summary(repo_path: str | Path, max_diff_lines: int = 120) -> dict[s
             check=False,
         )
         diff_proc = subprocess.run(
-            ["git", "diff", "--unified=2"],
+            diff_cmd,
             cwd=str(root),
             capture_output=True,
             text=True,
             timeout=3,
             check=False,
         )
-        diff_lines = diff_proc.stdout.splitlines()
+        filtered_diff, hunk_redacted = _filter_secret_diff_hunks(diff_proc.stdout)
+        for p in hunk_redacted:
+            if p not in redacted_secret_files:
+                redacted_secret_files.append(p)
+        sanitized_diff, inline_redactions = _redact_inline_secrets(filtered_diff)
+
+        # Also filter any secret file lines from --stat output
+        stat_lines = [
+            ln
+            for ln in stat_proc.stdout.splitlines()
+            if not any(
+                ln.strip().startswith(sec + " ") or ln.strip().startswith(sec + "|")
+                for sec in redacted_secret_files
+            )
+        ]
+
+        diff_lines = sanitized_diff.splitlines()
         has_code = any(Path(p).suffix.lower() in EXT_TO_LANG for p in changed)
-        return {
+        payload: dict[str, Any] = {
             "is_git_repo": True,
             "head_sha": head_sha,
             "changed_files": changed,
             "has_code_changes": has_code,
-            "diff_stat": stat_proc.stdout.strip(),
+            "diff_stat": "\n".join(stat_lines).strip(),
             "diff_excerpt": "\n".join(diff_lines[:max_diff_lines]),
+            "diff_total_lines": len(diff_lines),
             "diff_truncated": len(diff_lines) > max_diff_lines,
         }
+        if redacted_secret_files:
+            payload["redacted_secret_files"] = redacted_secret_files
+        if inline_redactions:
+            payload["inline_secrets_redacted"] = inline_redactions
+        if include_full_diff:
+            payload["_full_diff"] = sanitized_diff
+        return payload
     except (OSError, subprocess.SubprocessError) as exc:
         return {
             "is_git_repo": True,
@@ -809,6 +1031,29 @@ def _is_safe_test_cmd(cmd: list[str]) -> bool:
     for tok in cmd:
         if any(ch in tok for ch in SHELL_META_CHARS):
             return False
+    args = cmd[1:]
+    # Fail-closed subcommand/flag constraints for general-purpose runtimes
+    if exe_name == "python3":
+        if len(args) < 2 or args[0] != "-m" or args[1] not in {"unittest", "pytest"}:
+            return False
+    elif exe_name == "node":
+        if not args or args[0] != "--test":
+            return False
+    elif exe_name in {"go", "cargo"}:
+        if not args or args[0] != "test":
+            return False
+    elif exe_name in {"npm", "pnpm", "yarn", "bun"}:
+        if not args:
+            return False
+        if args[0] == "test":
+            pass
+        elif args[0] == "run" and len(args) >= 2 and args[1].startswith("test"):
+            pass
+        else:
+            return False
+    elif exe_name in {"mvn", "gradle"}:
+        if "test" not in args:
+            return False
     return True
 
 
@@ -816,6 +1061,7 @@ def run_tests_safe(
     repo_path: str | Path,
     test_cmd: list[str] | None = None,
     timeout_s: float = 15.0,
+    include_full_output: bool = False,
 ) -> dict[str, Any]:
     """
     Controlled, shell-free test runner with per-repo recursion guard and allowlisted binaries.
@@ -901,7 +1147,7 @@ def run_tests_safe(
         )
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         passed = proc.returncode == 0
-        return {
+        payload: dict[str, Any] = {
             "executed": True,
             "passed": passed,
             "returncode": proc.returncode,
@@ -912,6 +1158,10 @@ def run_tests_safe(
             "stdout_tail": "\n".join(proc.stdout.splitlines()[-20:]),
             "stderr_tail": "\n".join(proc.stderr.splitlines()[-20:]),
         }
+        if include_full_output:
+            payload["_full_stdout"] = proc.stdout
+            payload["_full_stderr"] = proc.stderr
+        return payload
     except subprocess.TimeoutExpired:
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         return {
@@ -961,23 +1211,32 @@ def run_tool(tool_name: str, repo_path: str | Path | None, params: dict[str, Any
     if tool_name == "read_file":
         rel = params.get("path")
         if rel:
-            res = read_file_safe(repo_path, str(rel))
-            if res.get("exists") and Path(str(rel)).suffix.lower() in EXT_TO_LANG:
+            res = read_file_safe(
+                repo_path,
+                str(rel),
+                max_lines=int(params.get("max_lines", 80)),
+                start_line=int(params.get("start_line", 1)),
+            )
+            if res.get("exists") and not res.get("blocked") and Path(str(rel)).suffix.lower() in EXT_TO_LANG:
                 res["source_files_read"] = [str(rel)]
             return res
         return read_entrypoints_bundle(
             repo_path,
             candidate_paths=params.get("candidate_paths"),
             listing=cached_listing,
+            priority_paths=params.get("priority_paths"),
+            exclude_paths=params.get("exclude_paths"),
+            explicit_paths=params.get("explicit_paths"),
         )
     if tool_name == "git_diff":
-        return git_diff_summary(repo_path)
+        return git_diff_summary(repo_path, include_full_diff=bool(params.get("include_full_diff", False)))
     if tool_name == "run_tests":
         if params.get("enable_test_runner") or params.get("code_changed") or params.get("test_cmd"):
             return run_tests_safe(
                 repo_path,
                 test_cmd=params.get("test_cmd"),
                 timeout_s=float(params.get("test_timeout_s", 15.0)),
+                include_full_output=bool(params.get("include_full_output", False)),
             )
         return {
             "executed": False,

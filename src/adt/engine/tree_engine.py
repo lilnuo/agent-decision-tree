@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from adt.engine.artifacts import ArtifactManager
 from adt.engine.gatekeeper import run_deterministic_gatekeeper
 from adt.engine.state import NodeTrace, RepoCache, TaskState
 from adt.executors.base import ExecutorResult, NodeExecutor
 from adt.executors.local_deterministic import LocalDeterministicExecutor
-from adt.tools.repo_tools import git_head_sha, list_dir, run_tool
+from adt.tools.repo_tools import git_head_sha, list_dir, run_tool, working_tree_fingerprint
 from adt.utils.expr import eval_condition
 from adt.utils.yaml_loader import load_yaml_file
 
@@ -125,12 +127,67 @@ class BehaviorTreeEngine:
             self.repo_cache.set(str(repo_path), head_sha, "__list_dir__", listing)
         return listing
 
-    async def _run_tool_only(self, node_cfg: dict[str, Any], ctx: dict[str, Any], state: TaskState) -> bool:
+    def _get_wt_fingerprint(self, state: TaskState) -> str:
+        cached = state.blackboard.get("__wt_fingerprint__")
+        if isinstance(cached, str) and cached:
+            return cached
+        fp = working_tree_fingerprint(state.repo_path)
+        state.blackboard["__wt_fingerprint__"] = fp
+        return fp
+
+    def _collect_upstream_priority_files(self, ctx: dict[str, Any], state: TaskState) -> list[str]:
+        """Collect explicit next_files + upstream referenced_files so downstream nodes inspect unread core code."""
+        priority: list[str] = []
+        for rel in ctx.get("next_files") or []:
+            if isinstance(rel, str) and rel.strip() and rel.strip() not in priority:
+                priority.append(rel.strip())
+        # Most recent completed agent outputs first
+        for out in reversed(state.agent_outputs):
+            if out.get("node_type") != "agent" or out.get("status") == "handoff_required":
+                continue
+            for rel in out.get("referenced_files") or []:
+                if isinstance(rel, str) and rel.strip() and rel.strip() not in priority:
+                    priority.append(rel.strip())
+        return priority
+
+    def _record_read_files(self, state: TaskState, res_tool: Any) -> None:
+        if not isinstance(res_tool, dict):
+            return
+        seen: list[str] = state.blackboard.setdefault("__read_files__", [])
+        if isinstance(res_tool.get("files"), list):
+            for item in res_tool["files"]:
+                if isinstance(item, dict) and item.get("exists") and not item.get("blocked"):
+                    rel = item.get("path")
+                    if isinstance(rel, str) and rel and rel not in seen:
+                        seen.append(rel)
+        elif res_tool.get("exists") and not res_tool.get("blocked"):
+            rel = res_tool.get("path")
+            if isinstance(rel, str) and rel and rel not in seen:
+                seen.append(rel)
+
+    def _emit_checkpoint(self, on_checkpoint: Callable[[TaskState], None] | None, state: TaskState) -> None:
+        if on_checkpoint is None:
+            return
+        try:
+            on_checkpoint(state)
+        except Exception:
+            # Never mask primary execution error with checkpoint callback errors
+            pass
+
+    async def _run_tool_only(
+        self,
+        node_cfg: dict[str, Any],
+        ctx: dict[str, Any],
+        state: TaskState,
+        artifact_mgr: ArtifactManager,
+        on_checkpoint: Callable[[TaskState], None] | None = None,
+    ) -> bool:
         t0 = time.perf_counter()
         node_id = str(node_cfg.get("id", "tool_node"))
         repo_path = ctx.get("repo_path")
         head_sha = str(state.blackboard.get("git_head_sha", "norepo"))
         enable_cache = bool(self.settings.get("enable_repo_cache", True))
+        timeout_s = float(node_cfg.get("timeout_ms", self.settings.get("default_timeout_ms", 30000))) / 1000.0
 
         if enable_cache and repo_path:
             cached = self.repo_cache.get(str(repo_path), head_sha, f"tool:{node_id}")
@@ -159,13 +216,37 @@ class BehaviorTreeEngine:
         base_params = dict(ctx.get("tool_params") or {})
         base_params["cached_listing"] = state.blackboard.get("__cached_listing__")
 
-        for tool_name in node_cfg.get("tools", []):
-            res = await asyncio.to_thread(run_tool, tool_name, repo_path, base_params)
-            tool_results[tool_name] = res
-            if isinstance(res, dict):
-                for key in ("manifests", "entrypoints"):
-                    if isinstance(res.get(key), list):
-                        referenced.extend(res[key][:5])
+        state.blackboard["__in_flight_node__"] = node_id
+        try:
+            for tool_name in node_cfg.get("tools", []):
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(run_tool, tool_name, repo_path, base_params),
+                    timeout=timeout_s,
+                )
+                res, arts = artifact_mgr.offload_tool_result(node_id, tool_name, res)
+                if arts:
+                    state.artifacts.extend(arts)
+                tool_results[tool_name] = res
+                if isinstance(res, dict):
+                    for key in ("manifests", "entrypoints"):
+                        if isinstance(res.get(key), list):
+                            referenced.extend(res[key][:5])
+        except asyncio.TimeoutError:
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+            state.blackboard.pop("__in_flight_node__", None)
+            state.traces.append(
+                NodeTrace(
+                    node_id=node_id,
+                    node_type="tool_only",
+                    status="failed",
+                    latency_ms=elapsed_ms,
+                    detail=f"Tool timeout after {timeout_s}s",
+                )
+            )
+            self._emit_checkpoint(on_checkpoint, state)
+            return False
+        finally:
+            state.blackboard.pop("__in_flight_node__", None)
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         output_record = {
@@ -195,14 +276,23 @@ class BehaviorTreeEngine:
                 tokens_used=None,
             )
         )
+        self._emit_checkpoint(on_checkpoint, state)
         return True
 
-    async def _run_agent_node(self, node_cfg: dict[str, Any], ctx: dict[str, Any], state: TaskState) -> bool:
+    async def _run_agent_node(
+        self,
+        node_cfg: dict[str, Any],
+        ctx: dict[str, Any],
+        state: TaskState,
+        artifact_mgr: ArtifactManager,
+        on_checkpoint: Callable[[TaskState], None] | None = None,
+    ) -> bool:
         t0 = time.perf_counter()
         node_id = str(node_cfg.get("id", "agent_node"))
         repo_path = ctx.get("repo_path")
         enable_cache = bool(self.settings.get("enable_repo_cache", True)) and bool(node_cfg.get("use_cache", False))
         head_sha = str(state.blackboard.get("git_head_sha", "norepo"))
+        timeout_s = float(node_cfg.get("timeout_ms", self.settings.get("default_timeout_ms", 30000))) / 1000.0
 
         if enable_cache and repo_path:
             cached = self.repo_cache.get(str(repo_path), head_sha, node_id)
@@ -227,43 +317,99 @@ class BehaviorTreeEngine:
                 return True
 
         tool_facts: dict[str, Any] = {}
+        node_artifacts: list[dict[str, Any]] = []
         # If the host bridge already has a completed response for this node during resume, skip redundant disk scans
         has_presupplied = callable(getattr(self.executor, "has_response", None)) and bool(
             self.executor.has_response(node_id)
         )
-        if not has_presupplied:
-            tool_params = dict(ctx.get("tool_params") or {})
-            tool_params["cached_listing"] = state.blackboard.get("__cached_listing__")
-            if ctx.get("code_changed"):
-                tool_params.setdefault("code_changed", True)
-            if ctx.get("enable_test_runner"):
-                tool_params.setdefault("enable_test_runner", True)
-            if ctx.get("test_cmd"):
-                tool_params.setdefault("test_cmd", ctx["test_cmd"])
-            if ctx.get("target_files") and "path" not in tool_params:
-                tool_params["path"] = ctx["target_files"][0]
-            if ctx.get("search_query") and "query" not in tool_params:
-                tool_params["query"] = ctx["search_query"]
-
-            # Automatically propagate discovered code entrypoints from upstream dep_scanner into downstream tools
-            dep_bb = state.blackboard.get("dep_scanner")
-            if isinstance(dep_bb, dict) and "candidate_paths" not in tool_params:
-                ep_info = dep_bb.get("detect_entrypoints")
-                if isinstance(ep_info, dict):
-                    candidates = ep_info.get("code_entrypoints") or ep_info.get("entrypoints") or []
-                    if candidates:
-                        tool_params["candidate_paths"] = list(candidates)
-
-            for tool_name in node_cfg.get("tools", []):
-                res_tool = await asyncio.to_thread(run_tool, tool_name, repo_path, tool_params)
-                tool_facts[tool_name] = res_tool
-                if tool_name == "run_tests" and isinstance(res_tool, dict):
-                    state.blackboard["latest_run_tests"] = res_tool
-                elif tool_name == "git_diff" and isinstance(res_tool, dict):
-                    state.blackboard["latest_git_diff"] = res_tool
-
-        timeout_s = float(node_cfg.get("timeout_ms", self.settings.get("default_timeout_ms", 30000))) / 1000.0
+        state.blackboard["__in_flight_node__"] = node_id
         try:
+            if not has_presupplied:
+                tool_params = dict(ctx.get("tool_params") or {})
+                tool_params["cached_listing"] = state.blackboard.get("__cached_listing__")
+                tool_params["include_full_diff"] = artifact_mgr.artifacts_dir is not None
+                tool_params["include_full_output"] = artifact_mgr.artifacts_dir is not None
+                if ctx.get("code_changed"):
+                    tool_params.setdefault("code_changed", True)
+                if ctx.get("enable_test_runner"):
+                    tool_params.setdefault("enable_test_runner", True)
+                if ctx.get("test_cmd"):
+                    tool_params.setdefault("test_cmd", ctx["test_cmd"])
+                if ctx.get("target_files") and "path" not in tool_params:
+                    tool_params["path"] = ctx["target_files"][0]
+                if ctx.get("next_query") and "query" not in tool_params:
+                    tool_params["query"] = ctx["next_query"]
+                elif ctx.get("search_query") and "query" not in tool_params:
+                    tool_params["query"] = ctx["search_query"]
+
+                # Automatically propagate discovered code entrypoints from upstream dep_scanner into downstream tools
+                dep_bb = state.blackboard.get("dep_scanner")
+                if isinstance(dep_bb, dict) and "candidate_paths" not in tool_params:
+                    ep_info = dep_bb.get("detect_entrypoints")
+                    if isinstance(ep_info, dict):
+                        candidates = ep_info.get("code_entrypoints") or ep_info.get("entrypoints") or []
+                        if candidates:
+                            tool_params["candidate_paths"] = list(candidates)
+
+                # Propagate upstream referenced_files & explicit next_files and avoid re-reading identical headers
+                already_read = list(state.blackboard.get("__read_files__") or [])
+                explicit_next = [
+                    rel.strip()
+                    for rel in (ctx.get("next_files") or [])
+                    if isinstance(rel, str) and rel.strip()
+                ]
+                if explicit_next and "explicit_paths" not in tool_params:
+                    tool_params["explicit_paths"] = explicit_next
+                priority_paths = self._collect_upstream_priority_files(ctx, state)
+                if priority_paths and "priority_paths" not in tool_params:
+                    tool_params["priority_paths"] = priority_paths
+                if already_read and "exclude_paths" not in tool_params:
+                    tool_params["exclude_paths"] = already_read
+
+                for tool_name in node_cfg.get("tools", []):
+                    if (
+                        tool_name == "run_tests"
+                        and not ctx.get("force_retest")
+                        and (tool_params.get("enable_test_runner") or tool_params.get("code_changed") or tool_params.get("test_cmd"))
+                    ):
+                        cached_tests = state.blackboard.get("__cached_run_tests__")
+                        if isinstance(cached_tests, dict) and isinstance(cached_tests.get("result"), dict):
+                            cur_fp = await asyncio.to_thread(self._get_wt_fingerprint, state)
+                            if (
+                                cached_tests.get("fingerprint") == cur_fp
+                                and cached_tests.get("test_cmd") == tool_params.get("test_cmd")
+                                and cached_tests["result"].get("executed") is True
+                            ):
+                                reused = dict(cached_tests["result"])
+                                reused["reused_from_cache"] = True
+                                state.cache_hits += 1
+                                tool_facts[tool_name] = reused
+                                state.blackboard["latest_run_tests"] = reused
+                                continue
+
+                    res_tool = await asyncio.wait_for(
+                        asyncio.to_thread(run_tool, tool_name, repo_path, tool_params),
+                        timeout=timeout_s,
+                    )
+                    res_tool, arts = artifact_mgr.offload_tool_result(node_id, tool_name, res_tool)
+                    if arts:
+                        node_artifacts.extend(arts)
+                        state.artifacts.extend(arts)
+                    tool_facts[tool_name] = res_tool
+                    if tool_name == "read_file":
+                        self._record_read_files(state, res_tool)
+                    elif tool_name == "run_tests" and isinstance(res_tool, dict):
+                        state.blackboard["latest_run_tests"] = res_tool
+                        if res_tool.get("executed") is True:
+                            cur_fp = await asyncio.to_thread(self._get_wt_fingerprint, state)
+                            state.blackboard["__cached_run_tests__"] = {
+                                "fingerprint": cur_fp,
+                                "test_cmd": tool_params.get("test_cmd"),
+                                "result": res_tool,
+                            }
+                    elif tool_name == "git_diff" and isinstance(res_tool, dict):
+                        state.blackboard["latest_git_diff"] = res_tool
+
             result: ExecutorResult = await asyncio.wait_for(
                 self.executor.execute(node_cfg, ctx, tool_facts, state.blackboard),
                 timeout=timeout_s,
@@ -276,6 +422,8 @@ class BehaviorTreeEngine:
                 llm_calls=0,
                 tokens_used=None,
             )
+        finally:
+            state.blackboard.pop("__in_flight_node__", None)
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         state.total_llm_calls += result.llm_calls
@@ -283,13 +431,26 @@ class BehaviorTreeEngine:
         self._accumulate_cost(state, result.estimated_cost_usd)
 
         if result.status in ("ok", "handoff_required"):
+            is_handoff = result.status == "handoff_required"
+            handoff_packet = result.data.get("handoff_packet") if is_handoff and isinstance(result.data, dict) else None
+            # Keep pending_handoff as single source of truth; avoid 3x duplication across blackboard/agent_outputs/pending_handoff
+            stored_data: dict[str, Any]
+            if is_handoff and handoff_packet is not None:
+                stored_data = {
+                    "handoff_pending": True,
+                    "node_id": node_id,
+                    "artifact_paths": [a["path"] for a in node_artifacts],
+                }
+            else:
+                stored_data = result.data
+
             output_record = {
                 "node_id": node_id,
                 "node_type": "agent",
                 "status": result.status,
                 "summary": result.summary,
                 "referenced_files": result.referenced_files,
-                "data": result.data,
+                "data": stored_data,
             }
             if result.provider_id is not None:
                 output_record["provider_id"] = result.provider_id
@@ -314,10 +475,11 @@ class BehaviorTreeEngine:
                     gateway_trace=result.gateway_trace,
                 )
             )
-            if result.status == "handoff_required" and getattr(self.executor, "step_mode", False):
+            if is_handoff and getattr(self.executor, "step_mode", False):
                 if state.paused_at_node is None:
                     state.paused_at_node = node_id
-                    state.pending_handoff = result.data.get("handoff_packet")
+                    state.pending_handoff = handoff_packet
+            self._emit_checkpoint(on_checkpoint, state)
             return True
 
         state.traces.append(
@@ -337,9 +499,17 @@ class BehaviorTreeEngine:
                 detail=result.error or "failed",
             )
         )
+        self._emit_checkpoint(on_checkpoint, state)
         return False
 
-    async def _run_node(self, node_cfg: dict[str, Any], ctx: dict[str, Any], state: TaskState) -> bool:
+    async def _run_node(
+        self,
+        node_cfg: dict[str, Any],
+        ctx: dict[str, Any],
+        state: TaskState,
+        artifact_mgr: ArtifactManager,
+        on_checkpoint: Callable[[TaskState], None] | None = None,
+    ) -> bool:
         node_id = str(node_cfg.get("id", "unnamed"))
         node_type = str(node_cfg.get("type", "agent"))
         condition = node_cfg.get("condition")
@@ -356,13 +526,13 @@ class BehaviorTreeEngine:
             return True
 
         if node_type == "tool_only":
-            return await self._run_tool_only(node_cfg, ctx, state)
+            return await self._run_tool_only(node_cfg, ctx, state, artifact_mgr, on_checkpoint)
         if node_type == "agent":
-            return await self._run_agent_node(node_cfg, ctx, state)
+            return await self._run_agent_node(node_cfg, ctx, state, artifact_mgr, on_checkpoint)
 
         if node_type == "sequence":
             for child in node_cfg.get("children", []):
-                ok = await self._run_node(child, ctx, state)
+                ok = await self._run_node(child, ctx, state, artifact_mgr, on_checkpoint)
                 if not ok:
                     return False
                 if state.paused_at_node is not None:
@@ -372,7 +542,9 @@ class BehaviorTreeEngine:
         if node_type == "parallel":
             t0 = time.perf_counter()
             children = node_cfg.get("children", [])
-            results = await asyncio.gather(*(self._run_node(child, ctx, state) for child in children))
+            results = await asyncio.gather(
+                *(self._run_node(child, ctx, state, artifact_mgr, on_checkpoint) for child in children)
+            )
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
             ok = all(results)
             state.traces.append(
@@ -390,7 +562,7 @@ class BehaviorTreeEngine:
             t0 = time.perf_counter()
             children = node_cfg.get("children", [])
             for idx, child in enumerate(children):
-                ok = await self._run_node(child, ctx, state)
+                ok = await self._run_node(child, ctx, state, artifact_mgr, on_checkpoint)
                 if ok:
                     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
                     state.traces.append(
@@ -417,9 +589,17 @@ class BehaviorTreeEngine:
 
         raise ValueError(f"Unsupported node type: {node_type}")
 
-    async def run(self, task_input: dict[str, Any]) -> TaskState:
+    async def run(
+        self,
+        task_input: dict[str, Any],
+        *,
+        artifacts_dir: str | Path | None = None,
+        initial_blackboard: dict[str, Any] | None = None,
+        on_checkpoint: Callable[[TaskState], None] | None = None,
+    ) -> TaskState:
         t_start = time.perf_counter()
         ctx = infer_signals(task_input)
+        artifact_mgr = ArtifactManager(artifacts_dir)
         state = TaskState(
             task_id=str(ctx.get("task_id", f"task-{int(time.time())}")),
             tree_version=str(self.config.get("version", "0.0.0")),
@@ -427,6 +607,10 @@ class BehaviorTreeEngine:
             user_goal=str(ctx.get("user_goal", "")),
             repo_path=ctx.get("repo_path"),
         )
+        if initial_blackboard:
+            for k, v in initial_blackboard.items():
+                state.blackboard[k] = v
+
         head_sha = git_head_sha(state.repo_path)
         state.blackboard["git_head_sha"] = head_sha
         if ctx.get("code_changed"):
@@ -458,34 +642,90 @@ class BehaviorTreeEngine:
         max_retries = int(self.settings.get("max_retries_per_node", 2))
         checks = list(self.config.get("gatekeeper", {}).get("deterministic_checks", []))
 
-        for attempt in range(max_retries + 1):
-            trace_start_idx = len(state.traces)
-            await self._run_node(entry_node, ctx, state)
-            if state.paused_at_node is not None:
-                break
-            passed, issues, valid_rate = run_deterministic_gatekeeper(state, checks)
-            state.gatekeeper_passed = passed
-            state.gatekeeper_issues = issues
-            state.blackboard["referenced_files_valid_rate"] = valid_rate
+        try:
+            for attempt in range(max_retries + 1):
+                trace_start_idx = len(state.traces)
+                await self._run_node(entry_node, ctx, state, artifact_mgr, on_checkpoint)
+                if state.paused_at_node is not None:
+                    state.gatekeeper_passed = None
+                    break
 
-            # Feed gatekeeper quality outcome back into GatewayRouter telemetry/quality breaker (if present)
-            gw_router = getattr(self.executor, "gateway_router", None)
-            if gw_router is not None and callable(getattr(gw_router, "record_quality_feedback", None)):
-                used_providers = {
-                    tr.provider_id
-                    for tr in state.traces[trace_start_idx:]
-                    if tr.provider_id is not None and tr.status == "ok"
-                }
-                for pid in used_providers:
-                    gw_router.record_quality_feedback(pid, gatekeeper_passed=passed)
+                # Before running gatekeeper, restore fingerprint-verified test result if working tree is unchanged
+                if (
+                    not ctx.get("force_retest")
+                    and "tests_pass_if_code_changed" in checks
+                    and not isinstance(state.blackboard.get("latest_run_tests"), dict)
+                ):
+                    cached_tests = state.blackboard.get("__cached_run_tests__")
+                    if isinstance(cached_tests, dict) and isinstance(cached_tests.get("result"), dict):
+                        cur_fp = await asyncio.to_thread(self._get_wt_fingerprint, state)
+                        if (
+                            cached_tests.get("fingerprint") == cur_fp
+                            and cached_tests.get("test_cmd") == ctx.get("test_cmd")
+                            and cached_tests["result"].get("executed") is True
+                        ):
+                            reused = dict(cached_tests["result"])
+                            reused["reused_from_cache"] = True
+                            state.cache_hits += 1
+                            state.blackboard["latest_run_tests"] = reused
 
-            if passed:
-                break
-            if attempt < max_retries:
-                state.retries += 1
-                state.blackboard["gatekeeper_feedback"] = issues
-                self.repo_cache.invalidate_agent_nodes(state.repo_path, head_sha)
-                state.agent_outputs.clear()
+                t_gk = time.perf_counter()
+                passed, issues, valid_rate = await asyncio.to_thread(
+                    run_deterministic_gatekeeper, state, checks
+                )
+                gk_ms = round((time.perf_counter() - t_gk) * 1000.0, 3)
+                state.gatekeeper_passed = passed
+                state.gatekeeper_issues = issues
+                state.blackboard["referenced_files_valid_rate"] = valid_rate
+                state.traces.append(
+                    NodeTrace(
+                        node_id="final_gatekeeper",
+                        node_type="gatekeeper",
+                        status="ok" if passed else "failed",
+                        latency_ms=gk_ms,
+                        cache_hit=bool(
+                            isinstance(state.blackboard.get("latest_run_tests"), dict)
+                            and state.blackboard["latest_run_tests"].get("reused_from_cache")
+                        ),
+                        detail="passed" if passed else "; ".join(issues[:3]),
+                    )
+                )
+
+                # Feed gatekeeper quality outcome back into GatewayRouter telemetry/quality breaker (if present)
+                gw_router = getattr(self.executor, "gateway_router", None)
+                if gw_router is not None and callable(getattr(gw_router, "record_quality_feedback", None)):
+                    used_providers = {
+                        tr.provider_id
+                        for tr in state.traces[trace_start_idx:]
+                        if tr.provider_id is not None and tr.status == "ok"
+                    }
+                    for pid in used_providers:
+                        gw_router.record_quality_feedback(pid, gatekeeper_passed=passed)
+
+                if passed:
+                    break
+                if attempt < max_retries:
+                    state.retries += 1
+                    state.blackboard["gatekeeper_feedback"] = issues
+                    self.repo_cache.invalidate_agent_nodes(state.repo_path, head_sha)
+                    state.agent_outputs.clear()
+        except BaseException as exc:
+            in_flight = state.blackboard.pop("__in_flight_node__", None)
+            state.error = f"{type(exc).__name__}: {exc}"
+            if in_flight:
+                state.traces.append(
+                    NodeTrace(
+                        node_id=str(in_flight),
+                        node_type="agent",
+                        status="interrupted",
+                        latency_ms=0.0,
+                        detail=state.error,
+                    )
+                )
+            state.total_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 3)
+            self._emit_checkpoint(on_checkpoint, state)
+            raise
 
         state.total_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 3)
+        self._emit_checkpoint(on_checkpoint, state)
         return state

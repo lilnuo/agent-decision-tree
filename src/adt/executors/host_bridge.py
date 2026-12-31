@@ -9,20 +9,47 @@ from adt.executors.base import ExecutorResult
 from adt.utils.prompts import load_node_prompt
 
 
-def _summarize_blackboard(blackboard: dict[str, Any]) -> dict[str, Any]:
-    """Extracts compact upstream conclusions so downstream host nodes inherit prior reasoning."""
+def _summarize_blackboard(
+    blackboard: dict[str, Any],
+    *,
+    current_tool_names: set[str] | None = None,
+) -> dict[str, Any]:
+    """Extracts compact upstream conclusions without duplicating current node's own tool_facts."""
+    cur_tools = current_tool_names or set()
     summary: dict[str, Any] = {}
     for key, val in blackboard.items():
+        if str(key).startswith("__"):
+            continue
         if key in ("git_head_sha", "referenced_files_valid_rate", "code_changed"):
             summary[key] = val
-        elif key in ("latest_git_diff", "latest_run_tests") and isinstance(val, dict):
-            summary[key] = val
+        elif key == "latest_git_diff" and "git_diff" not in cur_tools and isinstance(val, dict):
+            summary[key] = {
+                "head_sha": val.get("head_sha"),
+                "changed_files": val.get("changed_files", []),
+                "has_code_changes": val.get("has_code_changes"),
+                "diff_stat": val.get("diff_stat", ""),
+                "diff_artifact_path": val.get("diff_artifact_path"),
+            }
+        elif key == "latest_run_tests" and "run_tests" not in cur_tools and isinstance(val, dict):
+            summary[key] = {
+                "executed": val.get("executed"),
+                "passed": val.get("passed"),
+                "returncode": val.get("returncode"),
+                "duration_ms": val.get("duration_ms"),
+                "reason": val.get("reason"),
+                "log_artifact_path": val.get("log_artifact_path"),
+            }
         elif isinstance(val, dict):
+            if val.get("status") == "handoff_required":
+                continue
             if "summary" in val:
+                data_obj = val.get("data", {})
+                if isinstance(data_obj, dict) and "handoff_packet" in data_obj:
+                    data_obj = {k: v for k, v in data_obj.items() if k != "handoff_packet"}
                 summary[key] = {
                     "summary": val.get("summary"),
                     "referenced_files": val.get("referenced_files", []),
-                    "data": val.get("data", {}),
+                    "data": data_obj,
                 }
             elif "scan_manifests" in val or "detect_entrypoints" in val:
                 summary[key] = val
@@ -102,7 +129,10 @@ class HostBridgeExecutor:
             "node_prompt": prompt_text,
             "user_goal": task_input.get("user_goal", ""),
             "verified_tool_facts": tool_facts,
-            "upstream_blackboard": _summarize_blackboard(blackboard),
+            "upstream_blackboard": _summarize_blackboard(
+                blackboard,
+                current_tool_names=set(tool_facts.keys()),
+            ),
             "expected_output_schema": expected_schema,
         }
         return ExecutorResult(

@@ -39,8 +39,10 @@ class TaskState:
     traces: list[NodeTrace] = field(default_factory=list)
     paused_at_node: str | None = None
     pending_handoff: dict[str, Any] | None = None
-    gatekeeper_passed: bool = True
+    gatekeeper_passed: bool | None = None
     gatekeeper_issues: list[str] = field(default_factory=list)
+    artifacts: list[dict[str, Any]] = field(default_factory=list)
+    error: str | None = None
     retries: int = 0
     total_latency_ms: float = 0.0
     total_llm_calls: int = 0
@@ -51,6 +53,11 @@ class TaskState:
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["traces"] = [asdict(t) for t in self.traces]
+        # Never leak internal __* engine scratchpad keys (e.g. __cached_listing__) into serialized output
+        if isinstance(payload.get("blackboard"), dict):
+            payload["blackboard"] = {
+                k: v for k, v in payload["blackboard"].items() if not str(k).startswith("__")
+            }
         return payload
 
 

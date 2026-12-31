@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from adt.engine.state import TaskState
-from adt.tools.repo_tools import run_tests_safe
+from adt.tools.repo_tools import is_within_root, run_tests_safe
 
 
 def run_deterministic_gatekeeper(state: TaskState, checks: list[str]) -> tuple[bool, list[str], float | None]:
@@ -36,7 +36,7 @@ def run_deterministic_gatekeeper(state: TaskState, checks: list[str]) -> tuple[b
             valid = 0
             for rel in all_refs:
                 target = (root / rel).resolve()
-                if str(target).startswith(str(root)) and target.exists():
+                if is_within_root(target, root) and target.exists():
                     valid += 1
                 else:
                     issues.append(f"referenced_files_exist: missing path '{rel}'")

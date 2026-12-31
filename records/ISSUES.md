@@ -244,3 +244,48 @@
 - **复现现象**：对 `fmtlib/fmt` 运行 `v0.5.0-rc3`，`support/build.gradle` 把 `Java: 0` 混进 `detected_stack`，且 `CMakeLists.txt` 未探测出 `ctest`。
 - **修复方案**：`scan_manifests()` 仅允许根目录清单补 0 文件语言（并在已有 TS/JS 文件时不重复注 `Node/JS: 0`）；`_detect_test_plan_in_dir()` 新增 `CMakeLists.txt -> ["ctest", "--output-on-failure"]`。
 - **验证结果**：`fmtlib/fmt` 技术栈净化为 `["C/C++", "YAML-Config", "Markdown-Docs"]`，核心源码读满 3 份（`src/fmt.cc`、`include/fmt/args.h`、`include/fmt/base.h`），单测命中 `ctest`。
+
+---
+
+### `ISS-024`：`git_diff_summary` 绕过 `ISS-016` 密钥护栏裸吐 `.env`，且路径越界与命令白名单存在边界漏洞
+- **发现时间 / 场景**：2026-12-31，真实仓库端到端审计（`CQUPT-auto-c-train` 含 `M .env`）
+- **现象与风险**：`git_diff_summary()` 直接执行 `git diff --unified=2` 未排除 `.env`/私钥文件；同时 `read_file_safe()` 与 `gatekeeper.py` 的 `str.startswith` 存在 `/repo` vs `/repo_evil` 前缀碰撞，`_is_safe_test_cmd()` 未拦截无分号的 `python3 -c` / `node -e` / `go run`。
+- **根因**：安全防线只覆盖了读文件/搜索路径，遗漏了 `git diff` 通道及严格路径/子命令白名单。
+- **修复状态**：**已修复 (`v0.5.0-rc5`, `op-0016`)**
+- **验证结果**：`CQUPT-auto-c-train` 实测 `redacted_secret_files=['.env']` 且 0 泄露；新增 `test_iss024_*` 与 `test_fail_closed_*` 回归单测全部通过。
+
+---
+
+### `ISS-025`：端到端单步交接包 3x~7x 重复膨胀至 `107.6 KB`，且大 Diff / 单测日志静默截断无落盘
+- **发现时间 / 场景**：2026-12-31，`memory-vault` 真实 `branch_build_fix`（`+1158/-58`）端到端实测
+- **现象与风险**：Step 2 (`debugger`) CLI 输出高达 `107,566 B`（同一 `handoff_packet` 与 `latest_*` 被重复序列化 3~7 次）；467 行真实 diff 被截断至 120 行且其余 4 个核心文件 diff 静默丢失。
+- **根因**：`handoff_packet` 同时写入 `blackboard`/`agent_outputs`/`pending_handoff`，`_summarize_blackboard` 重复回显当前节点已持有的 `git_diff`/`run_tests`，且缺少大输出 artifact 落盘器。
+- **修复状态**：**已修复 (`v0.5.0-rc5`, `op-0016`)**
+- **验证结果**：新增 `ArtifactManager` 落盘完整 `39.1 KB / 467 行` diff 与完整测试日志；同仓同步 stdout 由 `107,566 B -> 28,108 B`（`-73.9%`）。
+
+---
+
+### `ISS-026`：多节点深度审计下游盲目复读同一批文件前 60 行 import 头，漏读核心业务源码
+- **发现时间 / 场景**：2026-12-31，`memory-vault` 真实 `branch_analyze --depth deep` 端到端实测
+- **现象与风险**：`repo_mapper -> code_reader -> auditor` 三跳连续重复读取相同 3 个入口文件前 ~2000 字符，完全无视上游 `referenced_files` 指向的 `lib/store.py` / `lib/facets.py`，且未标 `truncated`。
+- **根因**：`read_entrypoints_bundle()` 无跨节点已读排重与上游优先队列，`HostSessionStore` 未持久化 `read_files`，CLI 缺少 `--next-files`/`--next-query`。
+- **修复状态**：**已修复 (`v0.5.0-rc5`, `op-0016`)**
+- **验证结果**：同仓 3 跳覆盖不重复核心源码由 **`3 -> 9` 份（`3.0x`）**，`lib/store.py` / `lib/facets.py` / `hooks/*` 全部读入。
+
+---
+
+### `ISS-027`：`branch_build_fix` 多跳接力中未改盘仍重复跑 3 遍单测（12.1s），且 `final_gatekeeper` 缺失 trace
+- **发现时间 / 场景**：2026-12-31，`memory-vault` 真实 `branch_build_fix` 端到端实测
+- **现象与风险**：`debugger`、`reviewer`、`final_gatekeeper` 在工作区零改动情况下连续跑了 3 遍 `unittest`（总计 `12,147 ms`），且 Step 5 `traces` 不含 `final_gatekeeper` 耗时。
+- **根因**：缺少工作区指纹级测试缓存复用机制，`HostSessionStore` 未持久化 `cached_run_tests`，`tree_engine.py` 未给 `final_gatekeeper` 记 `NodeTrace`。
+- **修复状态**：**已修复 (`v0.5.0-rc5`, `op-0016`)**
+- **验证结果**：基于 `working_tree_fingerprint()` 实现同指纹安全复用 + 改盘自动失效重跑，同仓实测总耗时由 `12,147 ms -> 4,604 ms`（`-62.1%`），并输出准确 `final_gatekeeper` trace。
+
+---
+
+### `ISS-028`：暂停态误报 `gatekeeper_passed: True`，且会话落盘非原子、缺异常中断断点一致性
+- **发现时间 / 场景**：2026-12-31，`memory-vault` 端到端实测与 `session.py` 源码审计
+- **现象与风险**：会话暂停在中间节点时即返回 `gatekeeper_passed: True`；`save_from_state` 裸 `write_text` 非原子写入，且节点超时/中途崩溃时无法持久化 `interrupted` 断点供 `adt resume` 幂等续跑。
+- **根因**：`TaskState.gatekeeper_passed` 默认 `True` 未区分未运行态，`HostSessionStore` 缺少原子替换写入与 `engine.run` 的 `on_checkpoint` / `BaseException` 兜底。
+- **修复状态**：**已修复 (`v0.5.0-rc5`, `op-0016`)**
+- **验证结果**：暂停态准确返回 `gatekeeper_passed: None`；新增 `atomic_write_text` + `on_checkpoint` + `interrupted` 幂等续跑，经 `test_m1_atomic_session_and_crash_timeout_idempotent_recovery` 与 `test_m1_node_timeout_fails_cleanly_with_checkpoint` 全部验证通过。
