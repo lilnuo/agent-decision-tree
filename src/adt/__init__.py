@@ -1,3 +1,3 @@
 """agent-decision-tree: decoupled behavior-decision-tree multi-agent engine."""
 
-__version__ = "0.6.4"
+__version__ = "0.7.0"

@@ -12,6 +12,7 @@ from adt.engine.memory import MemoryProtectionError, RepoMemoryStore, VALID_MEMO
 from adt.engine.session import HostSessionStore, build_resume_hint
 from adt.tools.repo_tools import git_head_sha
 from adt.engine.tree_engine import BehaviorTreeEngine
+from adt.evolution.auto_evolve import run_evolution_loop
 from adt.evolution.benchmark import run_benchmark_suite
 from adt.evolution.comparator import generate_comparison_markdown
 from adt.evolution.evolver import run_evolution_cycle
@@ -157,6 +158,23 @@ def main(argv: list[str] | None = None) -> int:
     p_evolve.add_argument("--experience", default="archive/experience_log.jsonl", help="Experience log JSONL path")
     p_evolve.add_argument("--executor", default="local", choices=["local", "host", "api"])
     p_evolve.add_argument("--apply", action="store_true", help="Apply promoted candidate back to live config")
+
+    p_eloop = sub.add_parser(
+        "evolve-loop",
+        help="Run autonomous multi-generation LLM-driven decision-tree evolution with Train/Held-Out Pareto selection",
+    )
+    p_eloop.add_argument("--task-dir", required=True, help="Task directory containing tree.yaml, prompts/, train.jsonl, test.jsonl, evaluator.py")
+    p_eloop.add_argument("--out-dir", default="archive/auto_evolve_latest", help="Output directory for lineage.json, genomes/, champion/, EVOLUTION_REPORT.md")
+    p_eloop.add_argument("--generations", type=int, default=3, help="Number of evolutionary generations")
+    p_eloop.add_argument("--candidates-per-gen", type=int, default=2, help="Candidate mutations proposed per generation")
+    p_eloop.add_argument("--model", default=os.environ.get("ADT_MODEL_STRONG") or os.environ.get("DEEPSEEK_MODEL", "gpt-4o-mini"), help="Default model ID")
+    p_eloop.add_argument("--model-fast", default=None, help="Fast-tier model ID")
+    p_eloop.add_argument("--model-balanced", default=None, help="Balanced-tier model ID")
+    p_eloop.add_argument("--model-strong", default=None, help="Strong-tier model ID")
+    p_eloop.add_argument("--mutator-model", default=None, help="Model ID for the LLM Reflector/Mutator (defaults to strong)")
+    p_eloop.add_argument("--base-url", default=os.environ.get("ADT_BASE_URL") or os.environ.get("DEEPSEEK_BASE_URL", "https://api.openai.com/v1"), help="OpenAI-compatible base URL")
+    p_eloop.add_argument("--concurrency", type=int, default=4, help="Max concurrent LLM calls during split evaluation")
+    p_eloop.add_argument("--timeout-s", type=float, default=90.0, help="Per-call timeout in seconds")
 
     p_mem = sub.add_parser(
         "memory",
@@ -389,6 +407,51 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "evolve-loop":
+        api_key = os.environ.get("ADT_API_KEY") or os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
+        if not api_key:
+            raise RuntimeError("API key required: export ADT_API_KEY (or DEEPSEEK_API_KEY / OPENAI_API_KEY)")
+        tiers = {
+            "fast": args.model_fast or args.model,
+            "balanced": args.model_balanced or args.model,
+            "strong": args.model_strong or args.model,
+        }
+        mut_model = args.mutator_model or tiers["strong"]
+        lineage = asyncio.run(
+            run_evolution_loop(
+                task_dir=args.task_dir,
+                out_dir=args.out_dir,
+                generations=args.generations,
+                candidates_per_gen=args.candidates_per_gen,
+                tier_models=tiers,
+                mutator_model=mut_model,
+                api_key=api_key,
+                base_url=args.base_url,
+                concurrency=args.concurrency,
+                timeout_s=args.timeout_s,
+            )
+        )
+        summary_out = {
+            "task_name": lineage["task_name"],
+            "final_champion_id": lineage["final_champion_id"],
+            "champion_dir": lineage["champion_dir"],
+            "report_md": str(Path(args.out_dir) / "EVOLUTION_REPORT.md"),
+            "champion_curve": [
+                {
+                    "gen": c["generation"],
+                    "genome_id": c["genome_id"],
+                    "train_score": c["train_summary"]["avg_score"],
+                    "test_score": c["test_summary"]["avg_score"],
+                    "test_pass_rate": c["test_summary"]["pass_rate"],
+                    "total_tokens": c["train_summary"]["total_tokens"] + c["test_summary"]["total_tokens"],
+                    "overfit_warning": c["overfit_warning"],
+                }
+                for c in lineage["champion_history"]
+            ],
+        }
+        print(json.dumps(summary_out, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "memory":

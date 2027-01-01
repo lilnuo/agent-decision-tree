@@ -1,0 +1,46 @@
+version: "gen-2-cand-1"
+parent_version: "gen-1-cand-2"
+name: "issue-triage-gen0"
+description: "Deliberately naive Gen 0 issue-triage decision tree (to be autonomously evolved by adt evolve-loop)."
+
+settings:
+  default_timeout_ms: 60000
+  max_retries_per_node: 0
+  enable_repo_cache: false
+
+root:
+  id: "triage_router"
+  type: "router"
+  fast_rules:
+    - match: "goal_lower != ''"
+      target: "fast_urgent"
+  branches:
+    - condition: "always"
+      target: "triage_pipeline"
+
+fast_paths:
+  fast_urgent:
+    type: "agent"
+    role: "Urgent Escalator"
+    model_tier: "fast"
+    tools: []
+
+branches:
+  triage_pipeline:
+    type: "sequence"
+    children:
+      - id: "classifier"
+        type: "agent"
+        role: "Ticket Classifier"
+        model_tier: "strong"
+        tools: []
+      - id: "severity_assessor"
+        type: "agent"
+        role: "Severity & Team Assessor"
+        model_tier: "strong"
+        tools: []
+
+gatekeeper:
+  id: "final_gatekeeper"
+  deterministic_checks:
+    - "output_schema_valid"

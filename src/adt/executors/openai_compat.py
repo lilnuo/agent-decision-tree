@@ -141,6 +141,7 @@ class OpenAICompatExecutor:
         gateway_router: GatewayRouter | None = None,
         providers_path: str | Path | None = None,
         gateway_strategy: str = "gated_effective_cost",
+        prompts_dir: str | Path | None = None,
     ) -> None:
         self.api_key = api_key or os.environ.get("ADT_API_KEY", "")
         self.base_url = (base_url or os.environ.get("ADT_BASE_URL", "https://api.openai.com/v1")).rstrip("/")
@@ -149,6 +150,7 @@ class OpenAICompatExecutor:
             "balanced": os.environ.get("ADT_MODEL_BALANCED", "gpt-4o-mini"),
             "strong": os.environ.get("ADT_MODEL_STRONG", "gpt-4o"),
         }
+        self.prompts_dir = Path(prompts_dir) if prompts_dir is not None else None
         if gateway_router is not None:
             self.gateway_router: GatewayRouter | None = gateway_router
         elif providers_path is not None:
@@ -201,26 +203,38 @@ class OpenAICompatExecutor:
         timeout_ms = task_input.get("timeout_ms") or node_cfg.get("timeout_ms", 30000)
         timeout_s = float(timeout_ms) / 1000.0
 
-        prompt_text, _ = load_node_prompt(node_id, agent_name=agent_name)
-        system_prompt = (
-            f"You are specialist agent '{node_id}' (role: {role}). "
-            "Base your answer strictly on verified tool_facts and upstream_blackboard. "
-            "Return concise valid JSON with keys: summary (2-4 crisp sentences), "
-            "referenced_files (ONLY 1-4 EXISTING repo-relative paths most directly relevant to user_goal; "
-            "NEVER put nonexistent or proposed future file paths here), data (compact object)."
-        )
+        prompt_text, _ = load_node_prompt(node_id, agent_name=agent_name, prompts_dir=self.prompts_dir)
+        has_repo = bool(task_input.get("repo_path"))
+        if has_repo:
+            system_prompt = (
+                f"You are specialist agent '{node_id}' (role: {role}). "
+                "Base your answer strictly on verified tool_facts and upstream_blackboard. "
+                "Return concise valid JSON with keys: summary (2-4 crisp sentences), "
+                "referenced_files (ONLY 1-4 EXISTING repo-relative paths most directly relevant to user_goal; "
+                "NEVER put nonexistent or proposed future file paths here), data (compact object)."
+            )
+        else:
+            system_prompt = (
+                f"You are specialist agent '{node_id}' (role: {role}). "
+                "Follow your SOP strictly and base your answer on user_goal, input_context, and upstream_blackboard. "
+                "Return concise valid JSON with keys: summary (1-3 crisp sentences), "
+                "referenced_files (empty list []), data (structured JSON object matching the SOP)."
+            )
         if prompt_text:
             system_prompt = f"{system_prompt}\n\n---\n{prompt_text}"
         pruned_facts = _compact_tool_facts(tool_facts, tier)
-        user_payload = {
+        user_payload: dict[str, Any] = {
             "user_goal": task_input.get("user_goal", ""),
-            "tool_facts": pruned_facts,
             "upstream_blackboard": _compact_blackboard(
                 blackboard,
                 current_tool_names=set(tool_facts.keys()),
             ),
             "gatekeeper_feedback": blackboard.get("gatekeeper_feedback"),
         }
+        if pruned_facts:
+            user_payload["tool_facts"] = pruned_facts
+        if isinstance(task_input.get("input_context"), dict) and task_input["input_context"]:
+            user_payload["input_context"] = task_input["input_context"]
         serialized_user = json.dumps(user_payload, ensure_ascii=False)
         messages = [
             {"role": "system", "content": system_prompt},

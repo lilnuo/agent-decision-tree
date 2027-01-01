@@ -48,6 +48,7 @@ def infer_signals(task_input: dict[str, Any]) -> dict[str, Any]:
     low = goal.lower()
     repo_path = task_input.get("repo_path")
     ctx = dict(task_input)
+    ctx.setdefault("goal_lower", low)
     ctx.setdefault("has_repo_path", bool(repo_path))
     ctx.setdefault(
         "has_traceback",

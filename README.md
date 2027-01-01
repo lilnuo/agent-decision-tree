@@ -4,26 +4,59 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
 
-**面向代码库分析与缺陷修复的可控行为树编排、MCP Server 与多供应商 LLM 路由引擎。**（纯 Python 3.10+，**零外部运行时依赖**）
+**零外部依赖的「自进化 Agent 决策树」引擎（Self-Evolving Decision Tree Engine）。**
 
-> 核心理念：把“不可控的多轮 Agent 对话”收束为**声明式 YAML 行为树 + 确定性安全/单测闸门 + 原子会话断点续跑 + 标准 MCP 工具接入**；每次演进遵循 `records/LEDGER.md` **严禁硬编铁律**，在只读基准集上实测前后对比，明确说出改了什么、提升了什么、降低了什么。
+把 Agent 工作流声明成一棵透明的 YAML 决策树 + Markdown 节点策略（`tree.yaml` + `prompts/*.md`），只需给它**训练集、严格隔离的盲测集和 20 行评分函数**，一条命令即可让它**零人工干预地多代自动进化**：自己反思错题、改写节点 Prompt、调整路由规则、把轻节点降级为快模型、自动回滚退化变异，并输出完整的 **Mermaid 进化谱系与每代 `git diff`**。
 
 ---
 
-## 核心能力
+## 一眼看懂：零人工干预 `Gen 0 → Gen 3` 真实进化实测
 
-1. **原生 MCP Server（`adt serve-mcp`）**：零依赖实现标准 JSON-RPC 2.0 over stdio，直接接入 **Cursor / Claude Code / Antigravity** 等 IDE Agent，无需手动复制粘贴 `adt resume`。
-2. **可控编排与上下文治理**：声明式行为树隔离专职节点（`Repo Mapper` / `Code Reader` / `Auditor` / `Architect` / `Debugger` / `Coder` / `Reviewer`），搭配 `ArtifactManager` 大输出落盘卸载（真仓实测单步输出 `107.6KB -> 28.1KB`，`-73.9%`）与上下游靶向读盘。
-3. **默认 Fail-Closed 安全与质量闸门**：默认 `proposal_only` 不直接写盘；内置 `is_within_root` 路径越界拒止、`.env`/私钥排除与内联脱敏、`git diff` + 白名单安全单测闸门及工作区指纹单测复用（真仓实测 `12.1s -> 4.6s`，`-62.1%`）。
-4. **多供应商 LLM 路由网关（`GatewayRouter`）**：能力/上下文硬门槛过滤、缓存感知有效成本定价、粘性亲和、滑动窗口 P90 延迟/质量熔断与自动 Failover。
-5. **仓库级持久记忆与 GitHub Actions 自动审 PR（`adt memory` / `adt review-pr`）**：支持写保护、锚定 `git_head_sha` 双向溯源与幂等去重的 `.adt/memory/` 持久记忆；配合 [`examples/adt-pr-review.yml`](examples/adt-pr-review.yml) 可一键接入 PR 自动审查（密钥泄露硬拦截 + 历史架构红线召回 + 幂等更新单条 PR 评论）。
-6. **受控离线迭代与留底体系**：`Reflector` + `Evolver` + `Comparator` 在只读基准集上做单层受控配置迭代，全部实测记录可溯源至 [`records/LEDGER.md`](records/LEDGER.md) 与 [`records/failures/`](records/failures/README.md)。
+在通用示例 [`examples/issue_triage/`](examples/issue_triage/)（`30 train` + `20 strictly held-out test`，Mutator **永远看不到 `test.jsonl`**）上，使用真实公网 API（`fast=gpt-6-sol` / `balanced=gpt-6.2-sol` / `strong=gpt-6.2-astra` / `mutator=gpt-6.3-astra`）一条命令跑完 3 代（总耗时 **7 分 51 秒**）：
+
+| 代数 | Genome ID | Train 得分 | **Held-Out 盲测得分 / 全对率** | 盲测平均延迟 | 重模型 Token | 树自主发现的变异 | 过拟合检查 |
+| :---: | :--- | :---: | :---: | :---: | :---: | :--- | :---: |
+| **Gen 0** | `gen-0` | `37.5%` | **`35.0%` / `0.0%`** | `8,907 ms` | `23,190` | 原始粗糙基线树（带错误 `urgent` 快路径） | OK |
+| **Gen 1** | `gen-1-cand-2` | `51.7%` | **`51.2%` / `15.0%`** | `7,837 ms` | `23,391` | `mutate_prompt`（重写 `fast_urgent` 识别伪紧急需求） | OK |
+| **Gen 2** | `gen-2-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | `6,647 ms` | `31,810` | `mutate_prompt`（从上代回滚经验自学会安全/账单/严重度规则） | OK |
+| **Gen 3** | `gen-3-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | **`6,152 ms` (`-30.9%`)** | **`19,574` (`-38.5%`)** | `mutate_model_tier`（自主把 `classifier` 从 `strong` 降级为 `fast`） | OK |
+
+完整真实谱系图、逐代 Unified Diff 与原始 JSON 见：[`records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md`](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md)
+
+```mermaid
+flowchart TD
+    gen_0["Gen 0 Baseline<br/>Held-Out Test: 35.0% (0% pass)"]
+    gen_1_cand_1["ROLLED BACK gen-1-cand-1<br/>mutate_prompt | Token 超预算被拦截"]
+    gen_1_cand_2["PROMOTED Gen 1<br/>mutate_prompt (fast_urgent) | Test: 51.2%"]
+    gen_2_cand_1["ROLLED BACK gen-2-cand-1<br/>mutate_route | 被更优候选淘汰"]
+    gen_2_cand_2["PROMOTED Gen 2<br/>mutate_prompt (severity_assessor) | Test: 95.0% (90% pass)"]
+    gen_3_cand_2["PROMOTED Gen 3<br/>mutate_model_tier (classifier: strong→fast) | Test: 95.0%, Heavy -38.5%"]
+
+    gen_0 -.->|"reject"| gen_1_cand_1
+    gen_0 -->|"WIN"| gen_1_cand_2
+    gen_1_cand_2 -.->|"reject"| gen_2_cand_1
+    gen_1_cand_2 -->|"WIN"| gen_2_cand_2
+    gen_2_cand_2 -->|"WIN"| gen_3_cand_2
+```
+
+---
+
+## 为什么做这个项目？（核心特性）
+
+1. **领域无关的自进化内核（`adt evolve-loop`）**：
+   - 不绑死任何业务场景——工单分流、SQL 生成、缺陷定位、文本抽取、代码审计都能接；
+   - **4 类原子变异算子**：`mutate_prompt`（改节点 SOP）、`mutate_route`（改快筛/分支路由表达式）、`mutate_model_tier`（快/中/强模型分层自动调优）、`mutate_topology`（节点条件剪枝/删冗余节点）；
+   - **严格防过拟合与回滚记忆**：Mutator 只看 `train` 错题、节点耗时热点与 `experience_log.jsonl`，永远看不到 `test.jsonl`；每次进化强制检查 `OVERFIT_WARNING` 并生成标准 `diff` 谱系。
+2. **零外部依赖、纯 Python 3.10+ 标准库**：
+   - 无需安装 LangChain / Ray / Docker，自带安全 AST 表达式求值（无 `eval`）、零依赖 YAML 加载器、多供应商 `GatewayRouter` 与原子会话落盘。
+3. **开箱即用的工具扩展与 MCP Server（高级示例 #2）**：
+   - 附带完整的工具增强型代码仓库审计示例（[`examples/code_repo_audit/`](examples/code_repo_audit/)），支持路径越界拦截、`git diff` 密钥脱敏、`ArtifactManager` 大输出卸载、持久化记忆 `adt memory` 与标准 MCP stdio 服务端（`adt serve-mcp`）。
 
 ---
 
 ## 3 分钟快速开始
 
-### 1. 安装（零外部依赖，Python 3.10+）
+### 1. 安装
 
 ```bash
 git clone https://github.com/lilnuo/agent-decision-tree.git
@@ -31,116 +64,70 @@ cd agent-decision-tree
 pip install -e .
 ```
 
-### 2. 初始化工作区与模板
+### 2. 亲眼看决策树自己进化 3 代（`examples/issue_triage`）
 
 ```bash
-adt init --dir /path/to/your-repo
+export ADT_API_KEY="sk-your-key"
+export ADT_BASE_URL="https://api.openai.com/v1"   # 或任意 OpenAI 兼容网关
+
+adt evolve-loop \
+  --task-dir examples/issue_triage \
+  --out-dir archive/my_evolve_run \
+  --generations 3 \
+  --candidates-per-gen 2 \
+  --model-fast gpt-4o-mini \
+  --model-balanced gpt-4o-mini \
+  --model-strong gpt-4o
 ```
 
-会在目标仓库下生成 `.adt/providers.yaml.example`、`.adt/.env.example`，并直接打印可复制粘贴的 MCP 客户端配置。
+运行结束直接查看 `archive/my_evolve_run/EVOLUTION_REPORT.md` 与冠军基因组 `archive/my_evolve_run/champion/`。
 
-### 3. 接入 IDE Agent（MCP Server 模式，推荐）
+### 3. 接入你自己的任务（Bring Your Own Task）
 
-在 **Cursor / Claude Code / Antigravity** 的 MCP 配置中加入：
+只需要建一个目录放 4 个文件：
 
-```json
-{
-  "mcpServers": {
-    "agent-decision-tree": {
-      "command": "adt",
-      "args": ["serve-mcp", "--default-repo", "/path/to/your-repo"]
-    }
-  }
-}
+```text
+my_task/
+├── tree.yaml        # 初始 Gen 0 行为决策树
+├── prompts/         # 各节点的初始 Markdown 策略
+├── train.jsonl      # 供 LLM Mutator 反思的训练集
+├── test.jsonl       # 严格隔离的盲测集（绝不喂给 Mutator）
+└── evaluator.py     # 实现 evaluate(task, state) -> {"score": 0..1, "passed": bool, "feedback": str}
 ```
 
-暴露的 5 个标准 MCP 工具：
+然后执行 `adt evolve-loop --task-dir my_task --generations 5`。
 
-| 工具名 | 作用 |
-| :--- | :--- |
-| `adt_start_session` | 启动受控行为树会话，返回当前节点 SOP、卸载后的上下文与 `session_id` |
-| `adt_resume_session` | 提交当前节点结构化结论并推进到下一节点，支持 `next_files` / `next_query` 靶向读盘 |
-| `adt_list_sessions` | 查看所有已落盘会话与断点状态 |
-| `adt_run_local` | 零 API 确定性快速基线分析与闸门校验 |
-| `adt_repo_tool` | 直接调用带路径越界拦截与密钥脱敏护栏的只读/单测仓库工具 |
+---
 
-### 3.5 一键接入 GitHub Actions 自动审 PR（15 秒复制即用）
+## 完整实测账单（严格分账，严禁硬编）
 
-将 [`examples/adt-pr-review.yml`](examples/adt-pr-review.yml) 复制到你仓库的 `.github/workflows/adt-pr-review.yml` 即可启用（默认零 API Key 跑确定性密钥拦截 + 历史红线召回；配置 `OPENAI_API_KEY` 后可将 `--executor` 切为 `api`）：
+> 遵循 [`records/LEDGER.md`](records/LEDGER.md) 铁律：**CI 确定性回归门禁**、**不可变盲测集**与**真实公网 API 实测**严格分表标注，成功与代价同列公示。
 
-```bash
-# 本地直接预览当前分支相对 main 的 PR Review 报告
-adt review-pr --base main --head HEAD --fail-on-secrets
+| 验证维度 | 口径 / 模型 | 实测结果 | 溯源记录 |
+| :--- | :--- | :--- | :--- |
+| **自进化决策树实测 (`examples/issue_triage`)** | `live_api` (`30 train / 20 held-out`, `gpt-6-sol` + `6.2-astra` + `6.3-astra`) | 零人工干预 `Gen 0 → Gen 3`：盲测得分 **`35.0% -> 95.0%`**（全对率 **`0% -> 90%`**），延迟 **`-30.9%`**，重模型 Token **`-38.5%`**，`OVERFIT=False` | [EVOLUTION_REPORT.md](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md) · [op-0021](records/operations/op-0021-v070-self-evolving-tree-engine.md) |
+| **代码仓库工具增强 A/B 实测 (`examples/code_repo_audit`)** | `live_api` (`m2_real_e2e_v1`, `N = 10`) | **All-Strong**（`gpt-6.3-astra`）：F1 **`69.6%`** vs Fair 单轮 `48.9%`（10/10 胜，代价 Token `2.72x`）；**Tiered 混搭**：F1 **`61.6%`**（`+12.7pp`）、P50 **`34.9s`**（快单轮 **`32.9%`**）、重模型 Token **`91.4k`**（比单轮还少 **`13.3%`**） | [四方帕累托](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
+| **20 题不可变盲测集 (`e2e_blind_v1`)** | `local`（12 口语/否定对抗 + 8 未见异构仓） | 路由 **`50.0% -> 95.0%`**；整题通过率 **`65.0%`**（诚实暴露 7 题开放边界：局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile`） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) |
+| **CI 确定性回归门禁** | `local`（86 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿，单测 **86/86** | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
 
-# 写入一条受保护的仓库架构红线（PR 审查时自动召回校验）
-adt memory add --type system_constraint --title "SQLite 必须开启 WAL" --content "所有写连接必须启用 WAL + BEGIN IMMEDIATE" --protected --source-doc docs/adr/001.md
-```
+---
 
-### 4. CLI 常用命令
+## 进阶用法（MCP Server / 多供应商网关 / 持久化记忆）
 
 ```bash
 # 运行全部单元测试
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 
-# 1) 零 API 本地确定性基线分析
-adt run --goal "分析这个项目的核心入口与模块边界" --repo . --executor local
+# 初始化工作区配置与 MCP 客户端片段
+adt init --dir /path/to/your-repo
 
-# 2) 宿主会话接力（自动落盘 .adt/sessions/，支持崩溃/超时断点续跑）
-adt run --goal "深度分析项目架构" --repo . --depth deep --executor host
-adt resume <session_id> --summary "已完成仓库测绘" --refs "README.md,config/tree.yaml"
-adt sessions
+# 启动零依赖 MCP stdio 服务端（接入 Cursor / Claude Code / Antigravity）
+adt serve-mcp --default-repo /path/to/your-repo
 
-# 3) 真实 OpenAI 兼容接口 + 多供应商硬门槛网关路由
+# 运行代码仓库分析示例（本地确定性 / 宿主接力 / 多供应商 API 网关）
+adt run --goal "分析核心入口与模块边界" --repo . --executor local
 adt run --goal "定位登录模块空指针原因" --repo . --executor api --providers config/providers.yaml
-
-# 4) 只读基准集实测与两版前后对比
-adt bench --tree config/tree.yaml --suite benchmarks/analyze_v1.json --executor local --out records/runs/latest/analyze.json
-adt bench-gateway --providers config/providers.yaml --suite benchmarks/gateway_routing_v1.json --strategy gated_effective_cost --out records/runs/latest/gateway.json
-adt compare --run-a records/runs/v0.1.0/analyze_v1-local.json --run-b records/runs/v0.1.1/analyze_v1-local.json --out records/comparisons/diff.md
-
-# 5) 离线受控配置复盘与单层迭代
-adt reflect --run records/runs/v0.1.0/analyze_v1-local.json --config archive/v0.1.0/tree.yaml
-adt evolve --run records/runs/v0.1.0/analyze_v1-local.json --config archive/v0.1.0/tree.yaml --suite benchmarks/analyze_v1.json
 ```
-
----
-
-## 架构速览
-
-```text
-IDE Agent (MCP stdio) / CLI / API
-        │
-        ▼
-[L1] 混合路由 (Hybrid Router：规则快筛 <10ms + 轻量模型兜底)
-   ├── 简单任务 ──► 单跳快路径 (Fast Path)
-   └── 复杂任务 ──► 行为树主干 (Sequence / Fallback / Parallel / Decorator)
-         ├── 主干 A：代码工作 (Build & Fix)     -> Architect / Debugger / Coder / Reviewer
-         └── 主干 B：项目分析 (Project Analysis) -> Repo Mapper / Code Reader / Auditor
-        │
-        ▼
-[L3] 确定性质量与安全闸门 (Gatekeeper：proposal_only / 密钥脱敏 / 路径越界拦截 / git diff + 单测)
-        │
-        ▼
-[L4] 黑板状态、Artifact 卸载与原子会话账本 (.adt/sessions/ + artifacts/)
-        │
-        ▼ (离线异步执行，0 阻塞在线响应)
-[L5] 受控配置迭代与对比 (Reflector -> Evolver -> Comparator -> Archive)
-```
-
-详细架构设计见：[docs/architecture.md](docs/architecture.md) · `v1.0.0` 上线路线图见：[docs/ROADMAP_v1.0.md](docs/ROADMAP_v1.0.md)
-
----
-
-## 实测状态（严格分账，严禁硬编）
-
-> 遵循 [`records/LEDGER.md`](records/LEDGER.md) 铁律：**CI 确定性回归门禁**、**不可变盲测集（Held-out）**与**真实 LLM 实测**严格分表标注，绝不拿回归门禁的 100% 冒充真实泛化能力，未实测维度一律标 `N/A`。
-
-| 验证维度 | 模式 / 口径 | 实测结果 | 溯源记录 |
-| :--- | :--- | :--- | :--- |
-| **CI 确定性回归门禁**（78 单测 + 5 套 23 题） | `local`（零 API，防退化门禁） | `analyze_v1` / `polyglot_v1` / `web_v1` / `build_fix_v1` / `gateway_routing_v1` **100.0%**，单测 **78/78** | [LEDGER.md](records/LEDGER.md) |
-| **20 题不可变盲测集**（`e2e_blind_v1`） | `local`（12 口语/否定对抗 + 8 未见异构仓，零过拟合） | 路由 **`50.0% -> 95.0%`**（19/20）；整题通过率 **`20.0% -> 65.0%`**（13/20；剩余 7 题为局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile` 已知边界） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) · [rc5-vs-rc6](records/comparisons/engine-0.5.0-rc5-vs-rc6-blind.md) |
-| **真实仓库端到端排雷** | `host` + 16 跨语言真实仓库 | 单步 stdout `107.6KB -> 28.1KB`（`-73.9%`）；单测 `12.1s -> 4.6s`（`-62.1%`）；核心覆盖 `3 -> 9` 份；`.env` **0 泄露** | [op-0016](records/operations/op-0016-m1-e2e-reliability-security-artifacts-v050rc5.md) · [failures/](records/failures/README.md) |
-| **真实公网 LLM A/B 对照（M2）** | `live_api`（`m2_real_e2e_v1`, `N = 10`） | **All-Strong**（`gpt-6.3-astra`）：F1 **`69.6%`** vs 单轮 `48.9%`（10/10 全胜，代价 Token `2.72x`）；**Tiered 混搭**（`gpt-6-sol`+`6.2-sol`+`6.3-astra`）：F1 **`61.6%`**（`+12.7pp`）、P50 **`34.9s`**（快单轮 **`32.9%`**）、重模型 Token **`91.4k`**（比单轮 `105.4k` 还低 **`13.3%`**） | [四方帕累托](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [op-0020](records/operations/op-0020-tiered-models-and-prompt-pruning-v064.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
 
 ---
 
@@ -148,21 +135,18 @@ IDE Agent (MCP stdio) / CLI / API
 
 ```text
 agent-decision-tree/
-├── .github/workflows/ci.yml   # Python 3.10–3.12 单测 + 打包安装 + MCP stdio 冒烟 CI
-├── pyproject.toml             # 标准 PEP 621 打包配置（注册 `adt` 入口与包内默认模板）
-├── LICENSE                    # MIT License
 ├── src/adt/
-│   ├── engine/                # 行为树引擎、黑板状态、Gatekeeper、ArtifactManager、原子会话
-│   ├── mcp/                   # 零依赖 MCP JSON-RPC 2.0 stdio 服务端 (`adt serve-mcp`)
+│   ├── evolution/             # ★ 核心：自进化引擎 (auto_evolve.py)、Reflector、Evolver、Comparator、ExperienceLog
+│   ├── engine/                # 声明式行为树引擎、黑板状态、Gatekeeper、ArtifactManager、原子会话与 RepoMemory
+│   ├── executors/             # OpenAI 兼容执行器（含按 tier 裁剪与黑板透传）、HostBridge、LocalDeterministic
 │   ├── gateway/               # 多供应商硬门槛路由、缓存有效价、滑动窗口 P90/质量熔断
-│   ├── executors/             # local / host / OpenAI 兼容 API 执行器
-│   ├── tools/                 # 路径越界拦截、密钥脱敏、git diff 与白名单安全单测工具
-│   ├── evolution/             # 只读基准集、对比报告器、Reflector 与 Evolver 护栏
-│   ├── defaults/              # 随 wheel 打包的默认 tree.yaml、providers 模板与 prompts SOP
-│   └── utils/                 # YAML 加载器、表达式求值、Prompt 与路径解析
-├── config/                    # 声明式 tree.yaml 与多供应商 providers.yaml
-├── prompts/                   # 7 份专职节点 Markdown SOP
-├── benchmarks/                # 5 套确定性回归门禁 + 1 套 20 题不可变盲测集 (`e2e_blind_v1.json`)
-├── tests/                     # 全量单元测试（覆盖引擎、网关、进化、真实仓库排雷与 MCP）
-└── records/                   # 操作总台账、开发日志、ISS-XXX 问题表、失败样例库与原始 JSON
+│   ├── mcp/                   # 零依赖 MCP JSON-RPC 2.0 stdio 服务端 (`adt serve-mcp`)
+│   ├── tools/                 # 可选代码仓库工具（路径越界拦截、密钥脱敏、git diff 与白名单单测）
+│   └── utils/                 # 安全 AST 条件求值、零依赖 YAML 加载器与 Prompt 加载
+├── examples/
+│   ├── issue_triage/          # ★ 示例 #1：通用工单分流自进化任务（30 train / 20 held-out test / evaluator.py）
+│   └── code_repo_audit/       # 示例 #2：工具增强型代码仓库审计与 MCP 接入
+├── benchmarks/                # 5 套确定性回归门禁 + 20 题盲测集 + M2 真实 API 评测集
+├── tests/                     # 86 项全量单元测试（覆盖自进化循环、引擎、网关、安全护栏、记忆与 MCP）
+└── records/                   # 操作总台账 LEDGER、失败样例库 failures/、真实进化报告与原始 JSON
 ```
