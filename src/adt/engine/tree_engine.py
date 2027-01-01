@@ -444,6 +444,29 @@ class BehaviorTreeEngine:
         timeout_ms = ctx.get("timeout_ms") or node_cfg.get("timeout_ms", self.settings.get("default_timeout_ms", 30000))
         timeout_s = float(timeout_ms) / 1000.0
 
+        # Targeted gatekeeper retry reuse: replay already-valid upstream nodes without wasting LLM tokens
+        preserved_map = state.blackboard.get("__retry_preserved_nodes__")
+        if isinstance(preserved_map, dict) and node_id in preserved_map:
+            reused_out = dict(preserved_map[node_id])
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+            state.cache_hits += 1
+            state.route_path.append(f"{node_id}(retry_reused)")
+            state.blackboard[node_id] = reused_out
+            state.agent_outputs.append(reused_out)
+            state.traces.append(
+                NodeTrace(
+                    node_id=node_id,
+                    node_type="agent",
+                    status="ok",
+                    latency_ms=elapsed_ms,
+                    llm_calls=0,
+                    tokens_used=None,
+                    cache_hit=True,
+                    detail="reused valid upstream node on targeted gatekeeper retry",
+                )
+            )
+            return True
+
         if enable_cache and repo_path:
             cached = self.repo_cache.get(str(repo_path), head_sha, node_id)
             if cached is not None:
@@ -896,6 +919,33 @@ class BehaviorTreeEngine:
                     state.retries += 1
                     state.blackboard["gatekeeper_feedback"] = issues
                     self.repo_cache.invalidate_agent_nodes(state.repo_path, head_sha)
+                    # Targeted retry (`retry_previous_node_with_feedback`): preserve already-valid upstream nodes
+                    # when gatekeeper failure can be attributed to specific offending node(s), avoiding full-tree re-runs!
+                    missing_paths = {
+                        m.group(1)
+                        for msg in issues
+                        for m in [re.search(r"referenced_files_exist: missing path '([^']+)'", msg)]
+                        if m
+                    }
+                    preserved: dict[str, dict[str, Any]] = {}
+                    agent_outs = [o for o in state.agent_outputs if isinstance(o, dict) and o.get("node_type") == "agent"]
+                    if missing_paths and len(agent_outs) > 1 and all(
+                        msg.startswith("referenced_files_exist:") for msg in issues
+                    ):
+                        offending_ids = {
+                            str(o.get("node_id"))
+                            for o in agent_outs
+                            if any(p in missing_paths for p in (o.get("referenced_files") or []))
+                        }
+                        if offending_ids and len(offending_ids) < len(agent_outs):
+                            for o in agent_outs:
+                                nid = str(o.get("node_id"))
+                                if nid not in offending_ids:
+                                    preserved[nid] = dict(o)
+                    if preserved:
+                        state.blackboard["__retry_preserved_nodes__"] = preserved
+                    else:
+                        state.blackboard.pop("__retry_preserved_nodes__", None)
                     state.agent_outputs.clear()
         except BaseException as exc:
             in_flight = state.blackboard.pop("__in_flight_node__", None)

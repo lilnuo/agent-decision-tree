@@ -31,6 +31,73 @@ def parse_llm_json(content: str) -> dict[str, Any]:
     return parsed
 
 
+def _compact_tool_facts(tool_facts: dict[str, Any], tier: str) -> dict[str, Any]:
+    """Prune bulky tool_facts (e.g. 180-file listings or verbose hits) to minimize LLM input tokens."""
+    max_list = 30 if tier == "fast" else 45
+    max_read_files = 2 if tier == "fast" else 3
+    max_read_chars = 2200 if tier == "fast" else 3600
+    max_hits = 5 if tier == "fast" else 8
+
+    out: dict[str, Any] = {}
+    for name, val in tool_facts.items():
+        if not isinstance(val, dict):
+            out[name] = val
+            continue
+        item = dict(val)
+        if name == "list_dir" and isinstance(item.get("files"), list) and len(item["files"]) > max_list:
+            files = item["files"]
+            # Prioritize core code dirs over historical records/fixtures when trimming for prompt budget
+            core = [f for f in files if not f.startswith(("records/runs/", "tests/fixtures/"))]
+            trimmed = (core if len(core) >= max_list else files)[:max_list]
+            item["files"] = trimmed
+            item["prompt_pruned_from"] = len(files)
+        elif name == "read_file":
+            if isinstance(item.get("files"), list):
+                trimmed_files = []
+                for fobj in item["files"][:max_read_files]:
+                    if isinstance(fobj, dict):
+                        fc = dict(fobj)
+                        txt = str(fc.get("content", ""))
+                        if len(txt) > max_read_chars:
+                            fc["content"] = txt[:max_read_chars].rstrip() + "\n... [pruned for token budget]"
+                            fc["truncated"] = True
+                        trimmed_files.append(fc)
+                item["files"] = trimmed_files
+            elif isinstance(item.get("content"), str) and len(item["content"]) > max_read_chars:
+                item["content"] = item["content"][:max_read_chars].rstrip() + "\n... [pruned for token budget]"
+                item["truncated"] = True
+        elif name == "search_code" and isinstance(item.get("hits"), list) and len(item["hits"]) > max_hits:
+            item["hits"] = item["hits"][:max_hits]
+        out[name] = item
+    return out
+
+
+def _compact_blackboard(blackboard: dict[str, Any], *, current_tool_names: set[str]) -> dict[str, Any]:
+    """Keep upstream blackboard minimal for LLM API calls (high signal, minimal input tokens)."""
+    raw = _summarize_blackboard(blackboard, current_tool_names=current_tool_names)
+    compact: dict[str, Any] = {}
+    for key, val in raw.items():
+        if key == "dep_scanner" and isinstance(val, dict):
+            sm = val.get("scan_manifests") if isinstance(val.get("scan_manifests"), dict) else {}
+            de = val.get("detect_entrypoints") if isinstance(val.get("detect_entrypoints"), dict) else {}
+            compact[key] = {
+                "primary_language": sm.get("primary_language"),
+                "code_entrypoints": (de.get("code_entrypoints") or [])[:5],
+            }
+        elif isinstance(val, dict) and "summary" in val:
+            entry: dict[str, Any] = {
+                "summary": str(val.get("summary", ""))[:420],
+                "referenced_files": list(val.get("referenced_files") or [])[:6],
+            }
+            data_obj = val.get("data")
+            if isinstance(data_obj, dict) and "patch_proposal" in data_obj:
+                entry["patch_proposal"] = data_obj["patch_proposal"]
+            compact[key] = entry
+        else:
+            compact[key] = val
+    return compact
+
+
 def _extract_usage(raw: dict[str, Any]) -> tuple[int | None, int | None, int | None, int | None]:
     """Extract (total_tokens, prompt_tokens, cached_tokens, completion_tokens) across OpenAI/DeepSeek/Moonshot."""
     usage = raw.get("usage") or {}
@@ -137,17 +204,18 @@ class OpenAICompatExecutor:
         prompt_text, _ = load_node_prompt(node_id, agent_name=agent_name)
         system_prompt = (
             f"You are specialist agent '{node_id}' (role: {role}). "
-            "Base your answer strictly on the provided verified tool_facts and upstream_blackboard. "
-            "Be concise and return valid JSON with keys: summary (string, 2-5 concise sentences), "
-            "referenced_files (list of ONLY the 1-4 repo-relative paths most directly relevant to user_goal), "
-            "data (compact object)."
+            "Base your answer strictly on verified tool_facts and upstream_blackboard. "
+            "Return concise valid JSON with keys: summary (2-4 crisp sentences), "
+            "referenced_files (ONLY 1-4 EXISTING repo-relative paths most directly relevant to user_goal; "
+            "NEVER put nonexistent or proposed future file paths here), data (compact object)."
         )
         if prompt_text:
             system_prompt = f"{system_prompt}\n\n---\n{prompt_text}"
+        pruned_facts = _compact_tool_facts(tool_facts, tier)
         user_payload = {
             "user_goal": task_input.get("user_goal", ""),
-            "tool_facts": tool_facts,
-            "upstream_blackboard": _summarize_blackboard(
+            "tool_facts": pruned_facts,
+            "upstream_blackboard": _compact_blackboard(
                 blackboard,
                 current_tool_names=set(tool_facts.keys()),
             ),
@@ -188,6 +256,7 @@ class OpenAICompatExecutor:
                 prompt_tokens=prompt_tok,
                 cached_tokens=cached_tok,
                 completion_tokens=comp_tok,
+                provider_id=model,
             )
         except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError, OSError) as exc:
             return ExecutorResult(

@@ -254,12 +254,14 @@ async def run_adt_candidate(
     *,
     artifacts_dir: Path | None = None,
     timeout_s: float = 60.0,
+    tier_models: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Candidate: ADT behavior tree + deterministic tools + ArtifactManager + Gatekeeper."""
+    resolved_tiers = dict(tier_models or {"fast": model, "balanced": model, "strong": model})
     executor = OpenAICompatExecutor(
         api_key=api_key,
         base_url=base_url,
-        tier_models={"fast": model, "balanced": model, "strong": model},
+        tier_models=resolved_tiers,
     )
     engine = BehaviorTreeEngine.from_yaml(tree_path, executor=executor)
     t0 = time.perf_counter()
@@ -320,6 +322,8 @@ async def run_adt_candidate(
     comp_tok = 0
     total_tok = 0
     has_usage = False
+    tokens_by_model: dict[str, int] = {}
+    calls_by_model: dict[str, int] = {}
     for tr in state.traces:
         if tr.prompt_tokens is not None:
             prompt_tok += tr.prompt_tokens
@@ -331,6 +335,11 @@ async def run_adt_candidate(
         if tr.tokens_used is not None:
             total_tok += tr.tokens_used
             has_usage = True
+            mid = str(tr.provider_id or model)
+            tokens_by_model[mid] = tokens_by_model.get(mid, 0) + int(tr.tokens_used)
+        if tr.llm_calls:
+            mid = str(tr.provider_id or model)
+            calls_by_model[mid] = calls_by_model.get(mid, 0) + int(tr.llm_calls)
 
     scores = score_referenced_files(repo_root, refs, task.get("expected_files", []))
     union_scores = score_referenced_files(repo_root, union_refs, task.get("expected_files", []))
@@ -361,6 +370,8 @@ async def run_adt_candidate(
         "cached_tokens": cached_tok if has_usage else None,
         "completion_tokens": comp_tok if has_usage else None,
         "total_tokens": total_tok if has_usage else None,
+        "tokens_by_model": tokens_by_model,
+        "calls_by_model": calls_by_model,
         "summary": (summaries[-1] if summaries else "")[:240],
     }
 
@@ -397,6 +408,14 @@ def summarize_arm(
     )
     cache_hit_rate = round(cached_sum / prompt_sum, 4) if prompt_sum > 0 else None
 
+    tokens_by_model_agg: dict[str, int] = {}
+    calls_by_model_agg: dict[str, int] = {}
+    for r in records:
+        for k, v in (r.get("tokens_by_model") or {}).items():
+            tokens_by_model_agg[k] = tokens_by_model_agg.get(k, 0) + int(v)
+        for k, v in (r.get("calls_by_model") or {}).items():
+            calls_by_model_agg[k] = calls_by_model_agg.get(k, 0) + int(v)
+
     return {
         "arm": arm_name,
         "execution_mode": execution_mode,
@@ -417,6 +436,8 @@ def summarize_arm(
         "cached_tokens": cached_sum if has_tokens else None,
         "completion_tokens": comp_sum if has_tokens else None,
         "total_tokens": total_sum if has_tokens else None,
+        "tokens_by_model": tokens_by_model_agg or None,
+        "calls_by_model": calls_by_model_agg or None,
         "cache_hit_rate": cache_hit_rate,
         "estimated_cost_usd": est_cost,
     }
@@ -585,12 +606,25 @@ def run_experiment(
     base_url: str = "https://api.deepseek.com/v1",
     pricing_tier: str = "off_peak",
     limit: int | None = None,
-    timeout_s: float = 60.0,
+    timeout_s: float = 120.0,
+    tier_models: dict[str, str] | None = None,
+    reuse_single_json: Path | None = None,
 ) -> dict[str, Any]:
     suite = json.loads(suite_path.read_text(encoding="utf-8"))
     tasks = list(suite.get("tasks", []))
     if limit is not None and limit > 0:
         tasks = tasks[:limit]
+
+    resolved_tiers = {
+        "fast": (tier_models or {}).get("fast") or model,
+        "balanced": (tier_models or {}).get("balanced") or model,
+        "strong": (tier_models or {}).get("strong") or model,
+    }
+    adt_model_label = (
+        model
+        if len(set(resolved_tiers.values())) == 1
+        else f"fast={resolved_tiers['fast']},balanced={resolved_tiers['balanced']},strong={resolved_tiers['strong']}"
+    )
 
     server: ThreadingHTTPServer | None = None
     thread: threading.Thread | None = None
@@ -614,6 +648,15 @@ def run_experiment(
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
 
+    reused_single_map: dict[str, dict[str, Any]] = {}
+    reused_single_model = model
+    if reuse_single_json is not None and reuse_single_json.is_file():
+        prior_single = json.loads(reuse_single_json.read_text(encoding="utf-8"))
+        reused_single_model = str((prior_single.get("summary") or {}).get("model") or model)
+        for item in prior_single.get("results") or []:
+            if isinstance(item, dict) and item.get("task_id"):
+                reused_single_map[str(item["task_id"])] = item
+
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     artifacts_root = out_dir / "artifacts" / f"{run_id}-{execution_mode}"
 
@@ -623,14 +666,17 @@ def run_experiment(
         total_n = len(tasks)
         for idx, task in enumerate(tasks, start=1):
             repo_root = (_REPO_ROOT / task.get("repo_path", ".")).resolve()
-            sr = call_single_agent_direct(
-                base_url=effective_base_url,
-                api_key=api_key,
-                model=model,
-                task=task,
-                repo_root=repo_root,
-                timeout_s=timeout_s,
-            )
+            if str(task["id"]) in reused_single_map:
+                sr = reused_single_map[str(task["id"])]
+            else:
+                sr = call_single_agent_direct(
+                    base_url=effective_base_url,
+                    api_key=api_key,
+                    model=model,
+                    task=task,
+                    repo_root=repo_root,
+                    timeout_s=timeout_s,
+                )
             single_results.append(sr)
             ar = asyncio.run(
                 run_adt_candidate(
@@ -642,6 +688,7 @@ def run_experiment(
                     repo_root=repo_root,
                     artifacts_dir=artifacts_root / str(task["id"]),
                     timeout_s=timeout_s,
+                    tier_models=resolved_tiers,
                 )
             )
             adt_results.append(ar)
@@ -649,7 +696,7 @@ def run_experiment(
                 print(
                     f"[{idx}/{total_n}] {task['id']} | "
                     f"single={'PASS' if sr['gatekeeper_passed'] else 'FAIL'} F1={sr['ground_truth_f1']:.2f} ({sr['latency_ms']:.0f}ms) | "
-                    f"adt={'PASS' if ar['gatekeeper_passed'] else 'FAIL'} F1={ar['ground_truth_f1']:.2f} ({ar['latency_ms']:.0f}ms)",
+                    f"adt={'PASS' if ar['gatekeeper_passed'] else 'FAIL'} F1={ar['ground_truth_f1']:.2f} ({ar['latency_ms']:.0f}ms, tok={ar['total_tokens']})",
                     file=sys.stderr,
                     flush=True,
                 )
@@ -666,13 +713,14 @@ def run_experiment(
     single_report = {
         "suite_id": suite.get("suite_id", suite_path.stem),
         "timestamp_utc": ts,
-        "summary": summarize_arm("single_agent_direct", execution_mode, model, pricing_tier, single_results),
+        "summary": summarize_arm("single_agent_direct", execution_mode, reused_single_model, pricing_tier, single_results),
         "results": single_results,
     }
     adt_report = {
         "suite_id": suite.get("suite_id", suite_path.stem),
         "timestamp_utc": ts,
-        "summary": summarize_arm("adt_behavior_tree", execution_mode, model, pricing_tier, adt_results),
+        "tier_models": resolved_tiers,
+        "summary": summarize_arm("adt_behavior_tree", execution_mode, adt_model_label, pricing_tier, adt_results),
         "results": adt_results,
     }
 
@@ -700,6 +748,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--suite", default="benchmarks/m2_real_e2e_v1.json")
     parser.add_argument("--tree", default="config/tree.yaml")
     parser.add_argument("--model", default=os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"))
+    parser.add_argument("--model-fast", default=None, help="Optional fast-tier model for mixed-tier ADT runs")
+    parser.add_argument("--model-balanced", default=None, help="Optional balanced-tier model for mixed-tier ADT runs")
+    parser.add_argument("--model-strong", default=None, help="Optional strong-tier model for mixed-tier ADT runs")
+    parser.add_argument("--reuse-single-json", default=None, help="Optional prior single-agent JSON to avoid re-running baseline")
     parser.add_argument("--base-url", default=os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"))
     parser.add_argument("--pricing-tier", choices=["off_peak", "peak"], default="off_peak")
     parser.add_argument("--timeout-s", type=float, default=120.0, help="Symmetric per-call timeout (seconds)")
@@ -708,6 +760,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--comparison-md", default="records/comparisons/m2-deepseek-single-vs-adt.md")
     args = parser.parse_args(argv)
 
+    tiers = {
+        "fast": args.model_fast or args.model,
+        "balanced": args.model_balanced or args.model,
+        "strong": args.model_strong or args.model,
+    }
     summary = run_experiment(
         mode=args.mode,
         suite_path=Path(args.suite),
@@ -719,6 +776,8 @@ def main(argv: list[str] | None = None) -> int:
         pricing_tier=args.pricing_tier,
         limit=args.limit,
         timeout_s=args.timeout_s,
+        tier_models=tiers,
+        reuse_single_json=Path(args.reuse_single_json) if args.reuse_single_json else None,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

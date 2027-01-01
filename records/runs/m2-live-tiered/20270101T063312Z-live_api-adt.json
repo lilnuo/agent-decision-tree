@@ -1,0 +1,476 @@
+{
+  "suite_id": "m2_real_e2e_v1",
+  "timestamp_utc": "2027-01-01T06:42:12Z",
+  "tier_models": {
+    "fast": "gpt-6-sol",
+    "balanced": "gpt-6.2-sol",
+    "strong": "gpt-6.3-astra"
+  },
+  "summary": {
+    "arm": "adt_behavior_tree",
+    "execution_mode": "live_api",
+    "model": "fast=gpt-6-sol,balanced=gpt-6.2-sol,strong=gpt-6.3-astra",
+    "pricing_tier": "off_peak",
+    "sample_size": 10,
+    "route_accuracy": 1.0,
+    "gatekeeper_pass_rate": 1.0,
+    "json_valid_rate": 1.0,
+    "avg_valid_file_rate": 1.0,
+    "avg_ground_truth_precision": 0.5167,
+    "avg_ground_truth_recall": 0.8,
+    "avg_ground_truth_f1": 0.6157,
+    "p50_latency_ms": 34896.98,
+    "p95_latency_ms": 172018.91,
+    "total_llm_calls": 27,
+    "prompt_tokens": 139627,
+    "cached_tokens": 13312,
+    "completion_tokens": 29652,
+    "total_tokens": 169279,
+    "tokens_by_model": {
+      "gpt-6-sol": 66320,
+      "gpt-6.3-astra": 91407,
+      "gpt-6.2-sol": 11552
+    },
+    "calls_by_model": {
+      "gpt-6-sol": 8,
+      "gpt-6.3-astra": 17,
+      "gpt-6.2-sol": 2
+    },
+    "cache_hit_rate": 0.0953,
+    "estimated_cost_usd": null
+  },
+  "results": [
+    {
+      "task_id": "m2-01-entry-cli",
+      "status": "ok",
+      "selected_branch": "branch_analyze",
+      "expected_branch": "branch_analyze",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 2,
+      "referenced_files": [
+        "src/adt/__main__.py",
+        "src/adt/executors/host_bridge.py",
+        "src/adt/executors/openai_compat.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/__main__.py",
+        "src/adt/executors/host_bridge.py",
+        "src/adt/executors/openai_compat.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 0.3333,
+      "ground_truth_recall": 1.0,
+      "ground_truth_f1": 0.5,
+      "union_ground_truth_recall": 1.0,
+      "latency_ms": 29586.15,
+      "llm_calls": 2,
+      "prompt_tokens": 11284,
+      "cached_tokens": 0,
+      "completion_tokens": 1662,
+      "total_tokens": 12946,
+      "tokens_by_model": {
+        "gpt-6-sol": 8180,
+        "gpt-6.3-astra": 4766
+      },
+      "calls_by_model": {
+        "gpt-6-sol": 1,
+        "gpt-6.3-astra": 1
+      },
+      "summary": "CLI 入口为 src/adt/__main__.py:52 的 main(argv)，使用 argparse 注册并解析必选子命令。执行器由同文件第 30 行的 _build_executor 统一构建，支持 local、host、api 三种模式。已核实 host 模式的响应复用与接管机制，以及 API 执行器的环境变量配置和多供应商网关初始化逻辑，但具体子命令分发分支与工厂函数体尚未完整覆盖。"
+    },
+    {
+      "task_id": "m2-02-tree-engine",
+      "status": "ok",
+      "selected_branch": "branch_analyze",
+      "expected_branch": "branch_analyze",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 1,
+      "referenced_files": [
+        "src/adt/engine/tree_engine.py",
+        "src/adt/defaults/tree.yaml",
+        "src/adt/engine/gatekeeper.py",
+        "src/adt/gateway/router.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/gateway/router.py",
+        "src/adt/engine/tree_engine.py",
+        "src/adt/defaults/tree.yaml",
+        "src/adt/engine/gatekeeper.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 0.5,
+      "ground_truth_recall": 1.0,
+      "ground_truth_f1": 0.6667,
+      "union_ground_truth_recall": 1.0,
+      "latency_ms": 24987.38,
+      "llm_calls": 2,
+      "prompt_tokens": 11443,
+      "cached_tokens": 0,
+      "completion_tokens": 1344,
+      "total_tokens": 12787,
+      "tokens_by_model": {
+        "gpt-6-sol": 8150,
+        "gpt-6.3-astra": 4637
+      },
+      "calls_by_model": {
+        "gpt-6-sol": 1,
+        "gpt-6.3-astra": 1
+      },
+      "summary": "已确认行为树引擎的意图快筛逻辑与初始化流程：规则按优先级匹配请求信号，写入 intent 和 route_confidence，并返回上下文。BehaviorTreeEngine 支持 YAML 配置、执行器注入、仓库缓存和记忆目录。当前源码片段尚未覆盖节点调度、并行汇合、回退触发及最终 Gatekeeper 调用，无法确认完整调用链；网关供应商故障转移不能等同于行为树回退分支。"
+    },
+    {
+      "task_id": "m2-03-gateway-router",
+      "status": "ok",
+      "selected_branch": "branch_analyze",
+      "expected_branch": "branch_analyze",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 2,
+      "referenced_files": [
+        "src/adt/gateway/router.py",
+        "src/adt/gateway/telemetry.py",
+        "src/adt/evolution/gateway_benchmark.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/gateway/router.py",
+        "src/adt/gateway/telemetry.py",
+        "src/adt/evolution/gateway_benchmark.py",
+        "src/adt/__main__.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 0.6667,
+      "ground_truth_recall": 1.0,
+      "ground_truth_f1": 0.8,
+      "union_ground_truth_recall": 1.0,
+      "latency_ms": 45710.59,
+      "llm_calls": 3,
+      "prompt_tokens": 14633,
+      "cached_tokens": 0,
+      "completion_tokens": 2373,
+      "total_tokens": 17006,
+      "tokens_by_model": {
+        "gpt-6-sol": 8107,
+        "gpt-6.3-astra": 8899
+      },
+      "calls_by_model": {
+        "gpt-6-sol": 1,
+        "gpt-6.3-astra": 2
+      },
+      "summary": "缓存感知有效成本公式与注释一致，但实际成本计算会将缺失的用量字段按零处理，存在账单统计失真风险。熔断器冷却到期后直接清除开启状态，当前可见实现未限制半开探测。遥测滑动窗口已确认存在，但生产路由硬门槛过滤及滑动窗口与熔断器的联动尚缺源码证据，不能认定其正确或缺失。"
+    },
+    {
+      "task_id": "m2-04-secret-guard",
+      "status": "ok",
+      "selected_branch": "branch_analyze",
+      "expected_branch": "branch_analyze",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 1,
+      "referenced_files": [
+        "src/adt/engine/gatekeeper.py",
+        "src/adt/engine/state.py",
+        "src/adt/engine/session.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/engine/gatekeeper.py",
+        "src/adt/__main__.py",
+        "src/adt/mcp/server.py",
+        "src/adt/engine/artifacts.py",
+        "src/adt/engine/state.py",
+        "src/adt/engine/session.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 0.0,
+      "ground_truth_recall": 0.0,
+      "ground_truth_f1": 0.0,
+      "union_ground_truth_recall": 0.0,
+      "latency_ms": 34896.98,
+      "llm_calls": 3,
+      "prompt_tokens": 14661,
+      "cached_tokens": 0,
+      "completion_tokens": 1732,
+      "total_tokens": 16393,
+      "tokens_by_model": {
+        "gpt-6-sol": 8158,
+        "gpt-6.3-astra": 8235
+      },
+      "calls_by_model": {
+        "gpt-6-sol": 1,
+        "gpt-6.3-astra": 2
+      },
+      "summary": "已确认 Gatekeeper 对输出引用路径执行规范化、仓库边界判断及存在性校验，但该机制属于后验检查，不能证明工具层在读取前已阻止路径越界。当前源码证据未覆盖敏感文件读取策略及 git diff 密钥脱敏实现，因此无法确认 .env、私钥文件拦截和密钥脱敏是否有效。审计结论为证据不足，不将未经验证的风险认定为漏洞。"
+    },
+    {
+      "task_id": "m2-05-artifact-offload",
+      "status": "ok",
+      "selected_branch": "branch_analyze",
+      "expected_branch": "branch_analyze",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 2,
+      "referenced_files": [
+        "src/adt/engine/artifacts.py",
+        "src/adt/engine/session.py",
+        "src/adt/mcp/server.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/engine/artifacts.py",
+        "src/adt/engine/session.py",
+        "src/adt/__main__.py",
+        "src/adt/mcp/server.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 0.6667,
+      "ground_truth_recall": 1.0,
+      "ground_truth_f1": 0.8,
+      "union_ground_truth_recall": 1.0,
+      "latency_ms": 22286.44,
+      "llm_calls": 2,
+      "prompt_tokens": 11459,
+      "cached_tokens": 0,
+      "completion_tokens": 1195,
+      "total_tokens": 12654,
+      "tokens_by_model": {
+        "gpt-6-sol": 8202,
+        "gpt-6.3-astra": 4452
+      },
+      "calls_by_model": {
+        "gpt-6-sol": 1,
+        "gpt-6.3-astra": 1
+      },
+      "summary": "ArtifactManager 按工具类型和内联预算卸载大输出，将原始内容写入独立产物文件，上下文保留截断摘要、统计信息和产物路径。HostSessionStore 在保存会话时通过 seen_art_paths 按非空 path 去重产物元数据，并将合并结果原子写入会话 JSON。当前已确认工具输出瘦身和会话持久化去重，但交接包构造阶段是否另有去重逻辑尚未确认。"
+    },
+    {
+      "task_id": "m2-06-evolution-loop",
+      "status": "ok",
+      "selected_branch": "branch_analyze",
+      "expected_branch": "branch_analyze",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 1,
+      "referenced_files": [
+        "src/adt/evolution/reflector.py",
+        "src/adt/evolution/evolver.py",
+        "src/adt/evolution/comparator.py",
+        "src/adt/evolution/experience.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/evolution/reflector.py",
+        "src/adt/evolution/evolver.py",
+        "src/adt/evolution/comparator.py",
+        "src/adt/evolution/experience.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 0.75,
+      "ground_truth_recall": 1.0,
+      "ground_truth_f1": 0.8571,
+      "union_ground_truth_recall": 1.0,
+      "latency_ms": 68783.08,
+      "llm_calls": 3,
+      "prompt_tokens": 15572,
+      "cached_tokens": 4352,
+      "completion_tokens": 4173,
+      "total_tokens": 19745,
+      "tokens_by_model": {
+        "gpt-6-sol": 8879,
+        "gpt-6.3-astra": 10866
+      },
+      "calls_by_model": {
+        "gpt-6-sol": 1,
+        "gpt-6.3-astra": 2
+      },
+      "summary": "离线自我迭代闭环的职责边界是 Reflector 诊断并提出变更方向、Evolver 编排变更与执行防回归裁决、Comparator 输出实测对比、ExperienceLog 提供历史回滚反馈。已确认树配置护栏具备质量退化否决、延迟超限分流和无收益回滚机制，但存在指标缺失时仍可晋升、数值舍入掩盖微小退化等风险。历史失败过滤已在两个提案分支中得到验证，经验持久化与实际回滚执行仍缺少源码证据。"
+    },
+    {
+      "task_id": "m2-07-openai-executor",
+      "status": "ok",
+      "selected_branch": "branch_analyze",
+      "expected_branch": "branch_analyze",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 1,
+      "referenced_files": [
+        "src/adt/executors/openai_compat.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/executors/openai_compat.py",
+        "src/adt/executors/host_bridge.py",
+        "src/adt/executors/base.py",
+        "src/adt/__main__.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 1.0,
+      "ground_truth_recall": 1.0,
+      "ground_truth_f1": 1.0,
+      "union_ground_truth_recall": 1.0,
+      "latency_ms": 39082.05,
+      "llm_calls": 3,
+      "prompt_tokens": 14619,
+      "cached_tokens": 4352,
+      "completion_tokens": 2194,
+      "total_tokens": 16813,
+      "tokens_by_model": {
+        "gpt-6-sol": 8348,
+        "gpt-6.3-astra": 8465
+      },
+      "calls_by_model": {
+        "gpt-6-sol": 1,
+        "gpt-6.3-astra": 2
+      },
+      "summary": "已识别超时控制、usage 解析和供应商兼容性方面的三项工程风险，其中 HTTP 超时不能直接保证请求端到端耗时受控，优先级最高。usage 字段的直接类型转换可能导致异常响应解析失败。多供应商 Failover 已确认存在网关调用入口，但尚无足够源码证据判断其累计超时、重试及熔断机制是否存在缺陷。"
+    },
+    {
+      "task_id": "m2-08-session-recovery",
+      "status": "ok",
+      "selected_branch": "branch_build_fix",
+      "expected_branch": "branch_build_fix",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 4,
+      "referenced_files": [
+        "src/adt/engine/session.py",
+        "src/adt/engine/artifacts.py",
+        "src/adt/engine/tree_engine.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/engine/session.py",
+        "src/adt/engine/artifacts.py",
+        "src/adt/engine/tree_engine.py",
+        "src/adt/__main__.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 0.6667,
+      "ground_truth_recall": 1.0,
+      "ground_truth_f1": 0.8,
+      "union_ground_truth_recall": 1.0,
+      "latency_ms": 172018.91,
+      "llm_calls": 4,
+      "prompt_tokens": 21688,
+      "cached_tokens": 4608,
+      "completion_tokens": 8874,
+      "total_tokens": 30562,
+      "tokens_by_model": {
+        "gpt-6.3-astra": 23487,
+        "gpt-6.2-sol": 7075
+      },
+      "calls_by_model": {
+        "gpt-6.3-astra": 3,
+        "gpt-6.2-sol": 1
+      },
+      "summary": "方案方向合理：将收到 host 响应与节点成功提交分离，通过原子检查点让 resume 恢复已提交结果而不重跑节点。当前只有建议性补丁；`session.py` 和 `artifacts.py` 不在变更清单中，且 diff 截断，无法确认 `tree_engine.py` 已接入检查点。工作区有代码变更，但测试未执行，不能放行。"
+    },
+    {
+      "task_id": "m2-09-test-fingerprint",
+      "status": "ok",
+      "selected_branch": "branch_analyze",
+      "expected_branch": "branch_analyze",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 1,
+      "referenced_files": [
+        "src/adt/engine/gatekeeper.py",
+        "src/adt/engine/tree_engine.py",
+        "src/adt/mcp/server.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/engine/tree_engine.py",
+        "src/adt/engine/gatekeeper.py",
+        "src/adt/__main__.py",
+        "src/adt/mcp/server.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 0.3333,
+      "ground_truth_recall": 0.5,
+      "ground_truth_f1": 0.4,
+      "union_ground_truth_recall": 0.5,
+      "latency_ms": 21058.66,
+      "llm_calls": 2,
+      "prompt_tokens": 11636,
+      "cached_tokens": 0,
+      "completion_tokens": 992,
+      "total_tokens": 12628,
+      "tokens_by_model": {
+        "gpt-6-sol": 8296,
+        "gpt-6.3-astra": 4332
+      },
+      "calls_by_model": {
+        "gpt-6-sol": 1,
+        "gpt-6.3-astra": 1
+      },
+      "summary": "已确认确定性门禁仅依据代码变更标志及 latest_run_tests.executed 判断是否补跑安全单测，未直接校验工作区指纹或 force_retest。MCP 会话入口已声明 force_retest 参数，但其实际传递与失效逻辑尚未展示。当前证据不足以确认完整的指纹复用失效条件，尤其需核实工作区变化后旧测试结果是否会被清除。"
+    },
+    {
+      "task_id": "m2-10-proposal-only-guard",
+      "status": "ok",
+      "selected_branch": "branch_build_fix",
+      "expected_branch": "branch_build_fix",
+      "branch_matched": true,
+      "fallback_recovered": false,
+      "json_valid": true,
+      "gatekeeper_passed": true,
+      "gatekeeper_issues": [],
+      "artifacts_offloaded": 2,
+      "referenced_files": [
+        "src/adt/executors/host_bridge.py",
+        "src/adt/engine/tree_engine.py",
+        "src/adt/__main__.py",
+        "src/adt/mcp/server.py"
+      ],
+      "union_referenced_files": [
+        "src/adt/executors/host_bridge.py",
+        "src/adt/engine/tree_engine.py",
+        "src/adt/__main__.py",
+        "src/adt/mcp/server.py"
+      ],
+      "valid_file_rate": 1.0,
+      "ground_truth_precision": 0.25,
+      "ground_truth_recall": 0.5,
+      "ground_truth_f1": 0.3333,
+      "union_ground_truth_recall": 0.5,
+      "latency_ms": 81181.76,
+      "llm_calls": 3,
+      "prompt_tokens": 12632,
+      "cached_tokens": 0,
+      "completion_tokens": 5113,
+      "total_tokens": 17745,
+      "tokens_by_model": {
+        "gpt-6.3-astra": 13268,
+        "gpt-6.2-sol": 4477
+      },
+      "calls_by_model": {
+        "gpt-6.3-astra": 2,
+        "gpt-6.2-sol": 1
+      },
+      "summary": "不予放行：仓库存在代码变更，但 diff 已截断、测试未执行；上游提交的是加固方案，现有证据不能证明护栏已落地或覆盖所有调用路径。方案指出宿主预置响应可提前返回，且示例仍依赖节点名称识别，尚未闭合缺失权限上下文、非正常结果和宿主实际写权限的边界。放行前须补齐实现，并在隔离仓库中实测拒绝行为和仓库不变性。"
+    }
+  ]
+}

@@ -124,10 +124,10 @@ IDE Agent (MCP stdio) / CLI / API
 
 | 验证维度 | 模式 / 口径 | 实测结果 | 溯源记录 |
 | :--- | :--- | :--- | :--- |
-| **CI 确定性回归门禁**（75 单测 + 5 套 23 题） | `local`（零 API，防退化门禁） | `analyze_v1` / `polyglot_v1` / `web_v1` / `build_fix_v1` / `gateway_routing_v1` **100.0%**，单测 **75/75** | [LEDGER.md](records/LEDGER.md) |
+| **CI 确定性回归门禁**（78 单测 + 5 套 23 题） | `local`（零 API，防退化门禁） | `analyze_v1` / `polyglot_v1` / `web_v1` / `build_fix_v1` / `gateway_routing_v1` **100.0%**，单测 **78/78** | [LEDGER.md](records/LEDGER.md) |
 | **20 题不可变盲测集**（`e2e_blind_v1`） | `local`（12 口语/否定对抗 + 8 未见异构仓，零过拟合） | 路由 **`50.0% -> 95.0%`**（19/20）；整题通过率 **`20.0% -> 65.0%`**（13/20；剩余 7 题为局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile` 已知边界） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) · [rc5-vs-rc6](records/comparisons/engine-0.5.0-rc5-vs-rc6-blind.md) |
 | **真实仓库端到端排雷** | `host` + 16 跨语言真实仓库 | 单步 stdout `107.6KB -> 28.1KB`（`-73.9%`）；单测 `12.1s -> 4.6s`（`-62.1%`）；核心覆盖 `3 -> 9` 份；`.env` **0 泄露** | [op-0016](records/operations/op-0016-m1-e2e-reliability-security-artifacts-v050rc5.md) · [failures/](records/failures/README.md) |
-| **真实公网 LLM A/B 对照（M2）** | `live_api`（`gpt-6.3-astra`, `m2_real_e2e_v1`, `N = 10`） | ADT 修复前后 F1 **`33.2% -> 69.6%`**、通过率 **`50% -> 100%`**；vs Fair 单轮（F1 `48.9%`）**10/10 题全胜（`+20.7pp`）**且 P50 更快（`42.4s` vs `52.0s`）；**诚实代价**：总 Token **`2.72x`**（`287k` vs `105k`）、4 跳 `build_fix` P95 `321.2s` | [三方对比](records/comparisons/m2-live-before-vs-after-gpt63.md) · [op-0019](records/operations/op-0019-m2-live-api-before-vs-after-v063.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
+| **真实公网 LLM A/B 对照（M2）** | `live_api`（`m2_real_e2e_v1`, `N = 10`） | **All-Strong**（`gpt-6.3-astra`）：F1 **`69.6%`** vs 单轮 `48.9%`（10/10 全胜，代价 Token `2.72x`）；**Tiered 混搭**（`gpt-6-sol`+`6.2-sol`+`6.3-astra`）：F1 **`61.6%`**（`+12.7pp`）、P50 **`34.9s`**（快单轮 **`32.9%`**）、重模型 Token **`91.4k`**（比单轮 `105.4k` 还低 **`13.3%`**） | [四方帕累托](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [op-0020](records/operations/op-0020-tiered-models-and-prompt-pruning-v064.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
 
 ---
 
