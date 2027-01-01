@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from adt.executors.base import ExecutorResult
+from adt.executors.host_bridge import _summarize_blackboard
 from adt.gateway.router import GatewayRouter, ProviderProfile, RoutingRequest
 from adt.utils.prompts import load_node_prompt
 
@@ -136,14 +137,20 @@ class OpenAICompatExecutor:
         prompt_text, _ = load_node_prompt(node_id, agent_name=agent_name)
         system_prompt = (
             f"You are specialist agent '{node_id}' (role: {role}). "
-            "Base your answer strictly on the provided verified tool_facts. "
-            "Return valid JSON with keys: summary (string), referenced_files (list of relative paths), data (object)."
+            "Base your answer strictly on the provided verified tool_facts and upstream_blackboard. "
+            "Be concise and return valid JSON with keys: summary (string, 2-5 concise sentences), "
+            "referenced_files (list of ONLY the 1-4 repo-relative paths most directly relevant to user_goal), "
+            "data (compact object)."
         )
         if prompt_text:
             system_prompt = f"{system_prompt}\n\n---\n{prompt_text}"
         user_payload = {
             "user_goal": task_input.get("user_goal", ""),
             "tool_facts": tool_facts,
+            "upstream_blackboard": _summarize_blackboard(
+                blackboard,
+                current_tool_names=set(tool_facts.keys()),
+            ),
             "gatekeeper_feedback": blackboard.get("gatekeeper_feedback"),
         }
         serialized_user = json.dumps(user_payload, ensure_ascii=False)

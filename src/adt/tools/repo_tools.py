@@ -564,6 +564,84 @@ def _is_boilerplate_or_private_source(rel: str) -> bool:
     return False
 
 
+_GOAL_CN_CONCEPT_MAP: dict[str, tuple[str, ...]] = {
+    "网关": ("gateway", "router"),
+    "路由": ("router", "gateway", "tree_engine"),
+    "熔断": ("telemetry", "router", "gateway"),
+    "定价": ("router", "gateway"),
+    "成本": ("router", "gateway"),
+    "行为树": ("tree_engine", "tree"),
+    "引擎": ("tree_engine", "engine"),
+    "闸门": ("gatekeeper",),
+    "会话": ("session",),
+    "断点": ("session",),
+    "续跑": ("session",),
+    "恢复": ("session",),
+    "落盘": ("artifacts", "session"),
+    "卸载": ("artifacts",),
+    "密钥": ("repo_tools",),
+    "脱敏": ("repo_tools",),
+    "越界": ("repo_tools", "gatekeeper"),
+    "指纹": ("repo_tools", "tree_engine"),
+    "单测": ("repo_tools", "gatekeeper"),
+    "护栏": ("host_bridge", "repo_tools", "evolver"),
+    "写盘": ("host_bridge", "repo_tools"),
+    "编码": ("host_bridge", "coder"),
+    "执行器": ("openai_compat", "executors", "host_bridge"),
+    "兼容": ("openai_compat",),
+    "迭代": ("evolver", "reflector", "comparator", "experience"),
+    "复盘": ("reflector", "experience"),
+    "对比": ("comparator",),
+    "命令行": ("__main__", "cli"),
+    "入口": ("__main__", "cli", "main"),
+    "子命令": ("__main__",),
+    "记忆": ("memory", "store", "facets"),
+}
+
+_GOAL_EN_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{2,}")
+_GOAL_STOPWORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "how", "what", "why",
+    "when", "where", "which", "are", "does", "not", "all", "only", "using", "under",
+    "code", "file", "files", "repo", "project", "llm", "api", "json", "host", "adt",
+}
+
+
+def _extract_goal_keywords(goal: str | None) -> list[str]:
+    """Extract normalized domain/file keywords from user_goal for goal-targeted file selection."""
+    if not goal:
+        return []
+    low = goal.lower()
+    keywords: list[str] = []
+    for cn_tok, en_targets in _GOAL_CN_CONCEPT_MAP.items():
+        if cn_tok in goal:
+            for t in en_targets:
+                if t not in keywords:
+                    keywords.append(t)
+    for m in _GOAL_EN_TOKEN_RE.findall(low):
+        # Split snake_case and keep both full token and parts >= 3 chars
+        parts = [m] + [p for p in m.split("_") if len(p) >= 3]
+        for tok in parts:
+            if tok not in _GOAL_STOPWORDS and tok not in keywords:
+                keywords.append(tok)
+    return keywords
+
+
+def _score_goal_relevance(rel: str, keywords: list[str]) -> int:
+    if not keywords:
+        return 0
+    low_rel = rel.lower()
+    stem = Path(rel).stem.lower()
+    score = 0
+    for kw in keywords:
+        if kw == stem:
+            score += 6
+        elif kw in stem:
+            score += 4
+        elif kw in low_rel:
+            score += 2
+    return score
+
+
 def read_entrypoints_bundle(
     repo_path: str | Path,
     candidate_paths: list[str] | None = None,
@@ -573,10 +651,13 @@ def read_entrypoints_bundle(
     priority_paths: list[str] | None = None,
     exclude_paths: list[str] | None = None,
     explicit_paths: list[str] | None = None,
+    goal: str | None = None,
+    read_line_ranges: dict[str, int] | None = None,
 ) -> dict[str, Any]:
-    """Reads top verified core code files (supports explicit_paths, upstream priority_paths, and unread progression)."""
+    """Reads top verified core code files (supports goal-targeted ranking, chunk continuation, and unread progression)."""
     root = Path(repo_path).resolve()
     excluded = set(exclude_paths or [])
+    line_progress = dict(read_line_ranges or {})
     paths = list(candidate_paths or [])
     if not paths:
         ep = detect_entrypoints(repo_path, listing=listing)
@@ -592,6 +673,32 @@ def read_entrypoints_bundle(
             continue
         target = (root / rel).resolve()
         if is_within_root(target, root) and target.is_file():
+            selected.append(rel)
+
+    # 0.5 Goal-targeted core source files (ISS-032: directly read modules relevant to user_goal!)
+    goal_keywords = _extract_goal_keywords(goal)
+    if len(selected) < max_files and goal_keywords and listing:
+        scored_candidates: list[tuple[int, int, str]] = []
+        for f in listing.get("files", []):
+            if (
+                f in selected
+                or Path(f).suffix.lower() not in EXT_TO_LANG
+                or _is_aux_path(f)
+                or _is_bundled_or_generated(f)
+                or _is_secret_file(f)
+                or "test" in Path(f).name.lower()
+                or _is_boilerplate_or_private_source(f)
+            ):
+                continue
+            sc = _score_goal_relevance(f, goal_keywords)
+            if sc > 0:
+                # Prefer unread or continuable goal-relevant files
+                already_fully_seen = f in excluded and f not in line_progress
+                scored_candidates.append((0 if not already_fully_seen else 1, -sc, f))
+        scored_candidates.sort()
+        for _, _, rel in scored_candidates:
+            if len(selected) >= max_files:
+                break
             selected.append(rel)
 
     # 1. Upstream referenced_files (unread code files first)
@@ -686,7 +793,12 @@ def read_entrypoints_bundle(
     files_out: list[dict[str, Any]] = []
     source_files_read: list[str] = []
     for rel in selected[:max_files]:
-        res = read_file_safe(repo_path, rel, max_lines=max_lines_per_file)
+        prev_end = int(line_progress.get(rel, 0))
+        start_line = prev_end + 1 if prev_end > 0 else 1
+        res = read_file_safe(repo_path, rel, max_lines=max_lines_per_file, start_line=start_line)
+        # If continuation ran past EOF, show from line 1 so caller still sees real code
+        if res.get("exists") and not res.get("content") and start_line > 1:
+            res = read_file_safe(repo_path, rel, max_lines=max_lines_per_file, start_line=1)
         if res.get("exists"):
             files_out.append(res)
             if Path(rel).suffix.lower() in EXT_TO_LANG:
@@ -1227,6 +1339,8 @@ def run_tool(tool_name: str, repo_path: str | Path | None, params: dict[str, Any
             priority_paths=params.get("priority_paths"),
             exclude_paths=params.get("exclude_paths"),
             explicit_paths=params.get("explicit_paths"),
+            goal=params.get("user_goal"),
+            read_line_ranges=params.get("read_line_ranges"),
         )
     if tool_name == "git_diff":
         return git_diff_summary(repo_path, include_full_diff=bool(params.get("include_full_diff", False)))

@@ -307,3 +307,29 @@
   1. `blind-02`（`"抽干净点，但别动对外接口签名"`）中 `"别动"` 为局部约束，纯正则误判为全局只读；
   2. Ruby / PHP / C# / Swift / Kotlin 5 个未见生态暂未内置语言规则，手写 `Makefile` 未纳入自动测试白名单。
 - **修复状态**：**刻意保留为已知边界（Open · Known Limitation）**——拒绝为刷盲测 100% 做临时特判，后续按需在插件化生态探测与真实 LLM 路由阶段演进。
+
+---
+
+### `ISS-031`：`OpenAICompatExecutor` 漏传 `upstream_blackboard` 导致 `api` 模式跨节点完全失忆
+- **发现时间 / 场景**：2027-01-01，`gpt-6.3-astra` 真实公网 API 10 题实测（`m2-01` / `m2-10`）
+- **现象与风险**：上游 `repo_mapper`/`architect`/`coder` 消耗数万 Token 产出的结构化结论完全未传给下游 `code_reader`/`reviewer`，导致 `m2-10` 的 `reviewer` 原话报错“上游未产出有效节点输出”。
+- **根因**：`HostBridgeExecutor` 调用了 `_summarize_blackboard()`，但 `OpenAICompatExecutor.execute()` 构造 `user_payload` 时遗漏了 `upstream_blackboard`。
+- **修复状态**：**已修复 (`v0.6.3`, `op-0019`)**
+- **验证结果**：接入 `_summarize_blackboard()` 并新增 `test_iss031_openai_compat_forwards_upstream_blackboard`，同 10 题真 API 复测通过率由 `50% -> 100%`。
+
+---
+
+### `ISS-032`：多跳分析盲目读通用入口且 `exclude_paths` 排掉目标文件，导致专家节点拿不到目标源码
+- **发现时间 / 场景**：2027-01-01，`gpt-6.3-astra` 真实 API 10 题实测（`m2-01` / `m2-03` / `m2-07`）
+- **现象与风险**：审计网关（`m2-03`）未读 `gateway/router.py`，评估执行器（`m2-07`）未读 `openai_compat.py`，追踪 CLI（`m2-01`）因 `repo_mapper` 读过前 80 行被 `exclude_paths` 隐藏。
+- **根因**：`read_entrypoints_bundle()` 未结合 `user_goal` 做相关性文件排序，也未对已读前段的目标文件做分段续读。
+- **修复状态**：**已修复 (`v0.6.3`, `op-0019`)**
+- **验证结果**：新增目标相关性排序 + `__read_line_ranges__` 续读（`81-160`）与单测 `test_iss032_*`，真 API 复测 F1 从 `33.2% -> 69.6%`（10/10 胜单轮）。
+
+---
+
+### `ISS-033` & `ISS-034`：Fallback 恢复误计 `json_valid=False` + 侦察并集稀释 Precision
+- **发现时间 / 场景**：2027-01-01，`gpt-6.3-astra` 真实 API 10 题 Before 实测
+- **现象与风险**：`code_reader` 90s 超时后由 `code_reader_lite` 成功恢复且闸门零报错，评测脚本仍记 `json_valid=False`；多节点 8–13 个引用并集将 Precision 稀释至 `20.5%`。
+- **修复状态**：**已修复 (`v0.6.3`, `op-0019`)**
+- **验证结果**：修正 `fallback_recovered` 判定、按终节点交付引用评估 Precision/F1（保留 `union_ground_truth_recall`）、对称 `120s` 超时，After 实测 Precision `20.5% -> 55.0%`、P50 延迟 `116.4s -> 42.4s`。

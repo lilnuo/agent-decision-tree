@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-decision-tree"
-version = "0.6.0"
+version = "0.6.3"
 description = "Zero-dependency behavior-decision-tree orchestration, MCP server, and multi-provider LLM gateway for controlled repo analysis and bug-fix workflows."
 readme = "README.md"
 license = {text = "MIT"}

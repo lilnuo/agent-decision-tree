@@ -285,16 +285,34 @@ class BehaviorTreeEngine:
         if not isinstance(res_tool, dict):
             return
         seen: list[str] = state.blackboard.setdefault("__read_files__", [])
+        ranges: dict[str, int] = state.blackboard.setdefault("__read_line_ranges__", {})
+
+        def _track(item: dict[str, Any]) -> None:
+            if not (item.get("exists") and not item.get("blocked")):
+                return
+            rel = item.get("path")
+            if not (isinstance(rel, str) and rel):
+                return
+            if rel not in seen:
+                seen.append(rel)
+            shown = str(item.get("lines_shown", ""))
+            total = int(item.get("total_lines") or 0)
+            if "-" in shown:
+                try:
+                    end_ln = int(shown.split("-", 1)[1])
+                    if total and end_ln < total:
+                        ranges[rel] = max(ranges.get(rel, 0), end_ln)
+                    else:
+                        ranges.pop(rel, None)
+                except ValueError:
+                    pass
+
         if isinstance(res_tool.get("files"), list):
             for item in res_tool["files"]:
-                if isinstance(item, dict) and item.get("exists") and not item.get("blocked"):
-                    rel = item.get("path")
-                    if isinstance(rel, str) and rel and rel not in seen:
-                        seen.append(rel)
-        elif res_tool.get("exists") and not res_tool.get("blocked"):
-            rel = res_tool.get("path")
-            if isinstance(rel, str) and rel and rel not in seen:
-                seen.append(rel)
+                if isinstance(item, dict):
+                    _track(item)
+        else:
+            _track(res_tool)
 
     def _emit_checkpoint(self, on_checkpoint: Callable[[TaskState], None] | None, state: TaskState) -> None:
         if on_checkpoint is None:
@@ -461,6 +479,11 @@ class BehaviorTreeEngine:
                 tool_params["cached_listing"] = state.blackboard.get("__cached_listing__")
                 tool_params["include_full_diff"] = artifact_mgr.artifacts_dir is not None
                 tool_params["include_full_output"] = artifact_mgr.artifacts_dir is not None
+                if ctx.get("user_goal") and "user_goal" not in tool_params:
+                    tool_params["user_goal"] = ctx["user_goal"]
+                line_ranges = state.blackboard.get("__read_line_ranges__")
+                if isinstance(line_ranges, dict) and line_ranges and "read_line_ranges" not in tool_params:
+                    tool_params["read_line_ranges"] = dict(line_ranges)
                 if ctx.get("code_changed"):
                     tool_params.setdefault("code_changed", True)
                 if ctx.get("enable_test_runner"):

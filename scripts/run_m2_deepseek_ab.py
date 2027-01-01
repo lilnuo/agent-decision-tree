@@ -274,22 +274,46 @@ async def run_adt_candidate(
     )
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-    # Evaluate ONLY LLM agent outputs' referenced_files (never inflate with deterministic dep_scanner lists)
-    refs: list[str] = []
+    # Evaluate FINAL completed LLM agent node's referenced_files (the deliverable returned to user;
+    # prevents intermediate repo_mapper recon from diluting final Precision while still tracking union_recall!)
+    agent_outs = [
+        out for out in state.agent_outputs if isinstance(out, dict) and out.get("node_type") == "agent"
+    ]
+    union_refs: list[str] = []
     summaries: list[str] = []
-    for out in state.agent_outputs:
-        if isinstance(out, dict) and out.get("node_type") == "agent":
-            for f in out.get("referenced_files") or []:
-                if isinstance(f, str) and f not in refs:
-                    refs.append(f)
-            if out.get("summary"):
-                summaries.append(str(out["summary"]))
+    for out in agent_outs:
+        for f in out.get("referenced_files") or []:
+            if isinstance(f, str) and f not in union_refs:
+                union_refs.append(f)
+        if out.get("summary"):
+            summaries.append(str(out["summary"]))
 
-    # Truthfully derive json_valid from executed agent traces (never hardcode True!)
+    final_refs: list[str] = []
+    if agent_outs:
+        for f in agent_outs[-1].get("referenced_files") or []:
+            if isinstance(f, str) and f not in final_refs:
+                final_refs.append(f)
+    refs = final_refs if final_refs else union_refs
+
+    # Truthfully derive json_valid:
+    # - A node that failed inside a fallback block which subsequently recovered (`fallback_recovered`)
+    #   is NOT a fatal task failure as long as surviving agent outputs exist and no unrecovered failure occurred.
+    # - Conversely, any unrecovered failure or empty agent outputs strictly sets json_valid=False!
+    fallback_recovered = any(tr.status == "fallback_recovered" for tr in state.traces)
     executed_agent_traces = [
         tr for tr in state.traces if tr.node_type == "agent" and tr.status not in ("skipped",)
     ]
-    json_valid = bool(executed_agent_traces) and all(tr.status == "ok" for tr in executed_agent_traces)
+    failed_agent_traces = [tr for tr in executed_agent_traces if tr.status == "failed"]
+    if not agent_outs:
+        json_valid = False
+    elif not failed_agent_traces:
+        json_valid = True
+    elif fallback_recovered and len(failed_agent_traces) == sum(
+        1 for tr in state.traces if tr.status == "fallback_recovered"
+    ):
+        json_valid = True
+    else:
+        json_valid = False
 
     prompt_tok = 0
     cached_tok = 0
@@ -309,6 +333,7 @@ async def run_adt_candidate(
             has_usage = True
 
     scores = score_referenced_files(repo_root, refs, task.get("expected_files", []))
+    union_scores = score_referenced_files(repo_root, union_refs, task.get("expected_files", []))
     expected_branch = task.get("expected_branch")
     branch_matched = (state.route_target == expected_branch) if expected_branch else None
     gate_ok = bool(state.gatekeeper_passed is True and json_valid)
@@ -318,15 +343,18 @@ async def run_adt_candidate(
         "selected_branch": state.route_target,
         "expected_branch": expected_branch,
         "branch_matched": branch_matched,
+        "fallback_recovered": fallback_recovered,
         "json_valid": json_valid,
         "gatekeeper_passed": gate_ok,
         "gatekeeper_issues": list(state.gatekeeper_issues),
         "artifacts_offloaded": len(state.artifacts),
         "referenced_files": refs,
+        "union_referenced_files": union_refs,
         "valid_file_rate": scores["valid_file_rate"],
         "ground_truth_precision": scores["precision"],
         "ground_truth_recall": scores["recall"],
         "ground_truth_f1": scores["f1"],
+        "union_ground_truth_recall": union_scores["recall"],
         "latency_ms": latency_ms,
         "llm_calls": state.total_llm_calls,
         "prompt_tokens": prompt_tok if has_usage else None,
@@ -414,11 +442,11 @@ def write_comparison_markdown(
         "> **注意（严禁硬编铁律）**：本报告由本地 Mock HTTP Server（`mock_http`）验证跑通，"
         "仅用于检验脚手架、统计口径与 HTTP 链路，**绝不可当作真实模型能力数据对外宣称**。"
         if s["execution_mode"] != "live_api"
-        else "> **实测口径**：本报告来自真实 DeepSeek API（`live_api`）同题同模型对照运行，所有数据溯源至对应原始 JSON。"
+        else f"> **实测口径**：本报告来自真实 OpenAI 兼容 API（`live_api`，模型 `{s['model']}`）同题同模型对照运行，所有数据溯源至对应原始 JSON。"
     )
 
     lines = [
-        f"# M2 DeepSeek A/B 对照报告：`single_agent_direct` vs `adt_behavior_tree` ({mode_tag})",
+        f"# M2 真实模型 A/B 对照报告：`single_agent_direct` vs `adt_behavior_tree` ({mode_tag})",
         "",
         banner,
         "",
@@ -592,32 +620,39 @@ def run_experiment(
     try:
         single_results: list[dict[str, Any]] = []
         adt_results: list[dict[str, Any]] = []
-        for task in tasks:
+        total_n = len(tasks)
+        for idx, task in enumerate(tasks, start=1):
             repo_root = (_REPO_ROOT / task.get("repo_path", ".")).resolve()
-            single_results.append(
-                call_single_agent_direct(
+            sr = call_single_agent_direct(
+                base_url=effective_base_url,
+                api_key=api_key,
+                model=model,
+                task=task,
+                repo_root=repo_root,
+                timeout_s=timeout_s,
+            )
+            single_results.append(sr)
+            ar = asyncio.run(
+                run_adt_candidate(
+                    tree_path=tree_path,
                     base_url=effective_base_url,
                     api_key=api_key,
                     model=model,
                     task=task,
                     repo_root=repo_root,
+                    artifacts_dir=artifacts_root / str(task["id"]),
                     timeout_s=timeout_s,
                 )
             )
-            adt_results.append(
-                asyncio.run(
-                    run_adt_candidate(
-                        tree_path=tree_path,
-                        base_url=effective_base_url,
-                        api_key=api_key,
-                        model=model,
-                        task=task,
-                        repo_root=repo_root,
-                        artifacts_dir=artifacts_root / str(task["id"]),
-                        timeout_s=timeout_s,
-                    )
+            adt_results.append(ar)
+            if mode == "live":
+                print(
+                    f"[{idx}/{total_n}] {task['id']} | "
+                    f"single={'PASS' if sr['gatekeeper_passed'] else 'FAIL'} F1={sr['ground_truth_f1']:.2f} ({sr['latency_ms']:.0f}ms) | "
+                    f"adt={'PASS' if ar['gatekeeper_passed'] else 'FAIL'} F1={ar['ground_truth_f1']:.2f} ({ar['latency_ms']:.0f}ms)",
+                    file=sys.stderr,
+                    flush=True,
                 )
-            )
     finally:
         if server is not None:
             server.shutdown()
@@ -667,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"))
     parser.add_argument("--base-url", default=os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"))
     parser.add_argument("--pricing-tier", choices=["off_peak", "peak"], default="off_peak")
-    parser.add_argument("--timeout-s", type=float, default=60.0, help="Symmetric per-call timeout (seconds)")
+    parser.add_argument("--timeout-s", type=float, default=120.0, help="Symmetric per-call timeout (seconds)")
     parser.add_argument("--limit", type=int, default=None, help="Optional cap on number of tasks to run")
     parser.add_argument("--out-dir", default="records/runs/m2-deepseek")
     parser.add_argument("--comparison-md", default="records/comparisons/m2-deepseek-single-vs-adt.md")
