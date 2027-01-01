@@ -11,6 +11,7 @@ from typing import Any
 
 from adt.engine.artifacts import ArtifactManager
 from adt.engine.gatekeeper import run_deterministic_gatekeeper
+from adt.engine.memory import RepoMemoryStore
 from adt.engine.state import NodeTrace, RepoCache, TaskState
 from adt.executors.base import ExecutorResult, NodeExecutor
 from adt.executors.local_deterministic import LocalDeterministicExecutor
@@ -139,10 +140,12 @@ class BehaviorTreeEngine:
         tree_config: dict[str, Any],
         executor: NodeExecutor | None = None,
         repo_cache: RepoCache | None = None,
+        memory_dir: str | Path | None = None,
     ) -> None:
         self.config = tree_config
         self.executor: NodeExecutor = executor or LocalDeterministicExecutor()
         self.repo_cache = repo_cache if repo_cache is not None else RepoCache()
+        self.memory_dir = Path(memory_dir) if memory_dir is not None else None
         self.settings = tree_config.get("settings", {})
 
     @classmethod
@@ -151,8 +154,14 @@ class BehaviorTreeEngine:
         path: str | Path,
         executor: NodeExecutor | None = None,
         repo_cache: RepoCache | None = None,
+        memory_dir: str | Path | None = None,
     ) -> "BehaviorTreeEngine":
-        return cls(load_yaml_file(path), executor=executor, repo_cache=repo_cache)
+        return cls(
+            load_yaml_file(path),
+            executor=executor,
+            repo_cache=repo_cache,
+            memory_dir=memory_dir,
+        )
 
     def _route(self, ctx: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
         root = self.config.get("root", {})
@@ -736,6 +745,39 @@ class BehaviorTreeEngine:
 
         head_sha = git_head_sha(state.repo_path)
         state.blackboard["git_head_sha"] = head_sha
+
+        # Memory-first durable recall: inject matching repo memories anchored to git_head_sha
+        mem_dir_cfg = ctx.get("memory_dir") or self.memory_dir
+        if mem_dir_cfg is None and state.repo_path:
+            candidate_mem_dir = Path(state.repo_path) / ".adt" / "memory"
+            if candidate_mem_dir.is_dir():
+                mem_dir_cfg = candidate_mem_dir
+        if mem_dir_cfg is not None:
+            mem_dir_path = Path(mem_dir_cfg)
+            if mem_dir_path.is_dir():
+                t_mem = time.perf_counter()
+                mem_store = RepoMemoryStore(mem_dir_path)
+                mem_ns = str(
+                    ctx.get("memory_namespace") or RepoMemoryStore.derive_namespace(state.repo_path)
+                )
+                recalled = mem_store.recall(
+                    state.user_goal,
+                    namespace=mem_ns,
+                    current_revision=head_sha,
+                    limit=int(ctx.get("memory_limit", 5)),
+                    include_stale=bool(ctx.get("memory_include_stale", True)),
+                )
+                if recalled:
+                    state.blackboard["repo_memories"] = recalled
+                    state.traces.append(
+                        NodeTrace(
+                            node_id="repo_memory_recall",
+                            node_type="memory",
+                            status="ok",
+                            latency_ms=round((time.perf_counter() - t_mem) * 1000.0, 3),
+                            detail=f"recalled={len(recalled)} namespace={mem_ns}",
+                        )
+                    )
         if ctx.get("code_changed"):
             state.blackboard["code_changed"] = True
         if ctx.get("enforce_git_diff_tests"):

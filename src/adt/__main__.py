@@ -7,7 +7,9 @@ import asyncio
 import json
 from pathlib import Path
 
+from adt.engine.memory import MemoryProtectionError, RepoMemoryStore, VALID_MEMORY_TYPES
 from adt.engine.session import HostSessionStore, build_resume_hint
+from adt.tools.repo_tools import git_head_sha
 from adt.engine.tree_engine import BehaviorTreeEngine
 from adt.evolution.benchmark import run_benchmark_suite
 from adt.evolution.comparator import generate_comparison_markdown
@@ -153,6 +155,48 @@ def main(argv: list[str] | None = None) -> int:
     p_evolve.add_argument("--experience", default="archive/experience_log.jsonl", help="Experience log JSONL path")
     p_evolve.add_argument("--executor", default="local", choices=["local", "host", "api"])
     p_evolve.add_argument("--apply", action="store_true", help="Apply promoted candidate back to live config")
+
+    p_mem = sub.add_parser(
+        "memory",
+        help="Manage durable repo memories (architectural decisions, constraints, rejected approaches)",
+    )
+    mem_sub = p_mem.add_subparsers(dest="mem_cmd", required=True)
+
+    p_mem_add = mem_sub.add_parser("add", help="Add or revision-update a durable repo memory")
+    p_mem_add.add_argument("--repo", default=".", help="Target repository path (for namespace & git HEAD)")
+    p_mem_add.add_argument("--namespace", default=None, help="Explicit memory namespace (defaults to repo name)")
+    p_mem_add.add_argument("--memory-dir", default=".adt/memory", help="Directory for persisted memory files")
+    p_mem_add.add_argument("--type", dest="memory_type", required=True, choices=list(VALID_MEMORY_TYPES))
+    p_mem_add.add_argument("--title", required=True, help="Short memory title")
+    p_mem_add.add_argument("--content", required=True, help="Durable memory content")
+    p_mem_add.add_argument("--key", default=None, help="Optional semantic slug for stable upsert")
+    p_mem_add.add_argument("--tags", default="", help="Comma-separated tags")
+    p_mem_add.add_argument("--source-doc", default="", help="Provenance source document path or URI")
+    p_mem_add.add_argument("--revision", default="", help="Provenance revision (defaults to git HEAD SHA)")
+    p_mem_add.add_argument("--protected", action="store_true", help="Protect record from ordinary overwrites")
+    p_mem_add.add_argument("--idempotency-key", default="", help="Idempotency key for safe retries")
+    p_mem_add.add_argument("--force", action="store_true", help="Force overwrite of a protected record")
+
+    p_mem_list = mem_sub.add_parser("list", help="List durable memories in a namespace")
+    p_mem_list.add_argument("--repo", default=".", help="Target repository path")
+    p_mem_list.add_argument("--namespace", default=None, help="Explicit memory namespace")
+    p_mem_list.add_argument("--memory-dir", default=".adt/memory", help="Directory for persisted memory files")
+    p_mem_list.add_argument("--type", dest="memory_type", default=None, choices=list(VALID_MEMORY_TYPES))
+    p_mem_list.add_argument("--protected-only", action="store_true", help="Show only protected memories")
+
+    p_mem_recall = mem_sub.add_parser("recall", help="Recall relevant memories with git-revision staleness check")
+    p_mem_recall.add_argument("--repo", default=".", help="Target repository path")
+    p_mem_recall.add_argument("--namespace", default=None, help="Explicit memory namespace")
+    p_mem_recall.add_argument("--memory-dir", default=".adt/memory", help="Directory for persisted memory files")
+    p_mem_recall.add_argument("--query", required=True, help="Task goal or query text")
+    p_mem_recall.add_argument("--limit", type=int, default=5, help="Maximum memories to return")
+    p_mem_recall.add_argument("--exclude-stale", action="store_true", help="Exclude revision-stale memories")
+
+    p_mem_src = mem_sub.add_parser("by-source", help="Reverse provenance lookup by source_doc")
+    p_mem_src.add_argument("--source-doc", required=True, help="Source document path or URI")
+    p_mem_src.add_argument("--revision", default=None, help="Optional revision filter")
+    p_mem_src.add_argument("--namespace", default=None, help="Optional namespace filter")
+    p_mem_src.add_argument("--memory-dir", default=".adt/memory", help="Directory for persisted memory files")
 
     args = parser.parse_args(argv)
 
@@ -318,6 +362,71 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0
+
+    if args.cmd == "memory":
+        store = RepoMemoryStore(args.memory_dir)
+        if args.mem_cmd == "add":
+            ns = args.namespace or RepoMemoryStore.derive_namespace(args.repo)
+            rev = args.revision or git_head_sha(args.repo)
+            tags = [t.strip() for t in args.tags.split(",") if t.strip()]
+            try:
+                rec, action = store.upsert(
+                    namespace=ns,
+                    memory_type=args.memory_type,
+                    title=args.title,
+                    content=args.content,
+                    key=args.key,
+                    tags=tags,
+                    protected=bool(args.protected),
+                    source_doc=args.source_doc,
+                    revision=rev,
+                    idempotency_key=args.idempotency_key,
+                    force=bool(args.force),
+                    on_protected="block",
+                )
+            except MemoryProtectionError as exc:
+                print(json.dumps({"action": "blocked_protected", "error": str(exc)}, ensure_ascii=False, indent=2))
+                return 2
+            print(json.dumps({"action": action, "memory": rec}, ensure_ascii=False, indent=2))
+            return 0 if action != "blocked_protected" else 2
+
+        if args.mem_cmd == "list":
+            ns = args.namespace or RepoMemoryStore.derive_namespace(args.repo)
+            items = store.list_memories(
+                namespace=ns,
+                memory_type=args.memory_type,
+                protected_only=bool(args.protected_only),
+            )
+            print(json.dumps({"namespace": ns, "count": len(items), "memories": items}, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.mem_cmd == "recall":
+            ns = args.namespace or RepoMemoryStore.derive_namespace(args.repo)
+            cur_rev = git_head_sha(args.repo)
+            items = store.recall(
+                args.query,
+                namespace=ns,
+                current_revision=cur_rev,
+                limit=args.limit,
+                include_stale=not bool(args.exclude_stale),
+            )
+            print(
+                json.dumps(
+                    {"namespace": ns, "current_revision": cur_rev, "count": len(items), "memories": items},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+
+        if args.mem_cmd == "by-source":
+            items = store.query_by_source(
+                args.source_doc,
+                namespace=args.namespace,
+                revision=args.revision,
+            )
+            print(json.dumps({"source_doc": args.source_doc, "count": len(items), "memories": items}, ensure_ascii=False, indent=2))
+            return 0
 
     return 1
 
