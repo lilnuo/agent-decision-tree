@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 
 from adt.engine.memory import MemoryProtectionError, RepoMemoryStore, VALID_MEMORY_TYPES
@@ -24,6 +25,7 @@ from adt.executors.host_bridge import HostBridgeExecutor
 from adt.executors.local_deterministic import LocalDeterministicExecutor
 from adt.executors.openai_compat import OpenAICompatExecutor
 from adt.mcp.server import run_stdio_server
+from adt.pr_review import post_github_pr_comment, resolve_github_pr_number, review_pr
 from adt.utils.paths import init_workspace, resolve_default_tree
 
 
@@ -197,6 +199,32 @@ def main(argv: list[str] | None = None) -> int:
     p_mem_src.add_argument("--revision", default=None, help="Optional revision filter")
     p_mem_src.add_argument("--namespace", default=None, help="Optional namespace filter")
     p_mem_src.add_argument("--memory-dir", default=".adt/memory", help="Directory for persisted memory files")
+
+    p_pr = sub.add_parser(
+        "review-pr",
+        help="Run automated PR review with secret gates, durable repo memory recall, and optional GitHub comment posting",
+    )
+    p_pr.add_argument("--repo", default=".", help="Target repository path")
+    p_pr.add_argument("--base", default=None, help="Base git ref (e.g. origin/main)")
+    p_pr.add_argument("--head", default="HEAD", help="Head git ref (default: HEAD)")
+    p_pr.add_argument("--tree", default="config/tree.yaml", help="Path to tree YAML")
+    p_pr.add_argument("--executor", default="local", choices=["local", "api"])
+    p_pr.add_argument("--providers", default=None, help="Optional providers.yaml for multi-provider routing")
+    p_pr.add_argument(
+        "--gateway-strategy",
+        default="gated_effective_cost",
+        choices=["gated_effective_cost", "naive_cheapest"],
+    )
+    p_pr.add_argument("--memory-dir", default=".adt/memory", help="Durable repo memory directory")
+    p_pr.add_argument("--namespace", default=None, help="Optional explicit memory namespace")
+    p_pr.add_argument("--pr-title", default="", help="Optional Pull Request title")
+    p_pr.add_argument("--out", default=None, help="Optional file path to write Markdown review report")
+    p_pr.add_argument("--json-out", default=None, help="Optional file path to write JSON review report")
+    p_pr.add_argument("--post-comment", action="store_true", help="Post or update idempotent GitHub PR comment")
+    p_pr.add_argument("--github-repo", default=None, help="GitHub repo slug 'owner/repo' (defaults to $GITHUB_REPOSITORY)")
+    p_pr.add_argument("--pr-number", type=int, default=None, help="PR number (defaults to $PR_NUMBER or $GITHUB_EVENT_PATH)")
+    p_pr.add_argument("--fail-on-secrets", action="store_true", help="Exit with code 2 if secret exposure is detected")
+
 
     args = parser.parse_args(argv)
 
@@ -427,6 +455,52 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps({"source_doc": args.source_doc, "count": len(items), "memories": items}, ensure_ascii=False, indent=2))
             return 0
+
+    if args.cmd == "review-pr":
+        result = asyncio.run(
+            review_pr(
+                repo_path=args.repo,
+                base_ref=args.base,
+                head_ref=args.head,
+                tree_path=args.tree,
+                executor=_build_executor(
+                    args.executor,
+                    providers_path=args.providers,
+                    gateway_strategy=args.gateway_strategy,
+                ),
+                memory_dir=args.memory_dir,
+                namespace=args.namespace,
+                pr_title=args.pr_title,
+            )
+        )
+        if args.out:
+            out_path = Path(args.out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(result["markdown"], encoding="utf-8")
+        if args.json_out:
+            json_path = Path(args.json_out)
+            json_path.parent.mkdir(parents=True, exist_ok=True)
+            json_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        if args.post_comment:
+            repo_slug = args.github_repo or os.environ.get("GITHUB_REPOSITORY", "")
+            pr_num = resolve_github_pr_number(explicit_pr_number=args.pr_number)
+            token = os.environ.get("GITHUB_TOKEN", "")
+            if not repo_slug or pr_num is None or not token:
+                print(
+                    json.dumps(
+                        {
+                            "error": "Missing --github-repo/$GITHUB_REPOSITORY, --pr-number/$GITHUB_EVENT_PATH, or $GITHUB_TOKEN for --post-comment"
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+                return 2
+            comment_res = post_github_pr_comment(repo_slug, pr_num, result["markdown"], token)
+            result["github_comment"] = comment_res
+        print(result["markdown"])
+        if args.fail_on_secrets and result.get("security_blocked"):
+            return 2
+        return 0
 
     return 1
 

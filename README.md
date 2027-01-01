@@ -16,7 +16,8 @@
 2. **可控编排与上下文治理**：声明式行为树隔离专职节点（`Repo Mapper` / `Code Reader` / `Auditor` / `Architect` / `Debugger` / `Coder` / `Reviewer`），搭配 `ArtifactManager` 大输出落盘卸载（真仓实测单步输出 `107.6KB -> 28.1KB`，`-73.9%`）与上下游靶向读盘。
 3. **默认 Fail-Closed 安全与质量闸门**：默认 `proposal_only` 不直接写盘；内置 `is_within_root` 路径越界拒止、`.env`/私钥排除与内联脱敏、`git diff` + 白名单安全单测闸门及工作区指纹单测复用（真仓实测 `12.1s -> 4.6s`，`-62.1%`）。
 4. **多供应商 LLM 路由网关（`GatewayRouter`）**：能力/上下文硬门槛过滤、缓存感知有效成本定价、粘性亲和、滑动窗口 P90 延迟/质量熔断与自动 Failover。
-5. **受控离线迭代与留底体系**：`Reflector` + `Evolver` + `Comparator` 在只读基准集上做单层受控配置迭代，全部实测记录可溯源至 [`records/LEDGER.md`](records/LEDGER.md) 与 [`records/failures/`](records/failures/README.md)。
+5. **仓库级持久记忆与 GitHub Actions 自动审 PR（`adt memory` / `adt review-pr`）**：支持写保护、锚定 `git_head_sha` 双向溯源与幂等去重的 `.adt/memory/` 持久记忆；配合 [`examples/adt-pr-review.yml`](examples/adt-pr-review.yml) 可一键接入 PR 自动审查（密钥泄露硬拦截 + 历史架构红线召回 + 幂等更新单条 PR 评论）。
+6. **受控离线迭代与留底体系**：`Reflector` + `Evolver` + `Comparator` 在只读基准集上做单层受控配置迭代，全部实测记录可溯源至 [`records/LEDGER.md`](records/LEDGER.md) 与 [`records/failures/`](records/failures/README.md)。
 
 ---
 
@@ -62,6 +63,18 @@ adt init --dir /path/to/your-repo
 | `adt_list_sessions` | 查看所有已落盘会话与断点状态 |
 | `adt_run_local` | 零 API 确定性快速基线分析与闸门校验 |
 | `adt_repo_tool` | 直接调用带路径越界拦截与密钥脱敏护栏的只读/单测仓库工具 |
+
+### 3.5 一键接入 GitHub Actions 自动审 PR（15 秒复制即用）
+
+将 [`examples/adt-pr-review.yml`](examples/adt-pr-review.yml) 复制到你仓库的 `.github/workflows/adt-pr-review.yml` 即可启用（默认零 API Key 跑确定性密钥拦截 + 历史红线召回；配置 `OPENAI_API_KEY` 后可将 `--executor` 切为 `api`）：
+
+```bash
+# 本地直接预览当前分支相对 main 的 PR Review 报告
+adt review-pr --base main --head HEAD --fail-on-secrets
+
+# 写入一条受保护的仓库架构红线（PR 审查时自动召回校验）
+adt memory add --type system_constraint --title "SQLite 必须开启 WAL" --content "所有写连接必须启用 WAL + BEGIN IMMEDIATE" --protected --source-doc docs/adr/001.md
+```
 
 ### 4. CLI 常用命令
 
