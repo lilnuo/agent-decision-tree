@@ -4,31 +4,33 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
 
-**零外部依赖的「自进化 Agent 决策树」引擎（Self-Evolving Decision Tree Engine）。**
+**English** | [简体中文](README_CN.md)
 
-把 Agent 工作流声明成一棵透明的 YAML 决策树 + Markdown 节点策略（`tree.yaml` + `prompts/*.md`），只需给它**训练集、严格隔离的盲测集和 20 行评分函数**，一条命令即可让它**零人工干预地多代自动进化**：自己反思错题、改写节点 Prompt、调整路由规则、把轻节点降级为快模型、自动回滚退化变异，并输出完整的 **Mermaid 进化谱系与每代 `git diff`**。
+**A zero-dependency, white-box Self-Evolving Agent Decision Tree Engine (`adt evolve-loop`).**
+
+Define any agent workflow as a transparent YAML decision tree + Markdown node policies (`tree.yaml` + `prompts/*.md`). Give it a training split, a strictly isolated held-out test split, and a 20-line Python evaluator — one command autonomously evolves the tree across generations: reflecting on training errors, rewriting prompts, tuning routing rules, downgrading lightweight nodes to fast models, pruning redundant hops, rolling back regressions, and emitting a **Mermaid evolution lineage + per-generation `git diff`**.
 
 ---
 
-## 一眼看懂：零人工干预 `Gen 0 → Gen 3` 真实进化实测
+## Live Proof: Zero-Human-Intervention Evolution (`Gen 0 → Gen 3`)
 
-在通用示例 [`examples/issue_triage/`](examples/issue_triage/)（`30 train` + `20 strictly held-out test`，Mutator **永远看不到 `test.jsonl`**）上，使用真实公网 API（`fast=gpt-6-sol` / `balanced=gpt-6.2-sol` / `strong=gpt-6.2-astra` / `mutator=gpt-6.3-astra`）一条命令跑完 3 代（总耗时 **7 分 51 秒**）：
+On [`examples/issue_triage/`](examples/issue_triage/) (`30 train` + `20 strictly held-out test`; the Mutator **never sees `test.jsonl`**), running one command against live public APIs (`fast=gpt-6-sol`, `balanced=gpt-6.2-sol`, `strong=gpt-6.2-astra`, `mutator=gpt-6.3-astra`) completed 3 generations in **7m 51s**:
 
-| 代数 | Genome ID | Train 得分 | **Held-Out 盲测得分 / 全对率** | 盲测平均延迟 | 重模型 Token | 树自主发现的变异 | 过拟合检查 |
+| Gen | Genome ID | Train Score | **Held-Out Test / Exact Pass** | Test Avg Latency | Heavy-Model Tokens | Autonomous Mutation Discovered | Overfit Check |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- | :---: |
-| **Gen 0** | `gen-0` | `37.5%` | **`35.0%` / `0.0%`** | `8,907 ms` | `23,190` | 原始粗糙基线树（带错误 `urgent` 快路径） | OK |
-| **Gen 1** | `gen-1-cand-2` | `51.7%` | **`51.2%` / `15.0%`** | `7,837 ms` | `23,391` | `mutate_prompt`（重写 `fast_urgent` 识别伪紧急需求） | OK |
-| **Gen 2** | `gen-2-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | `6,647 ms` | `31,810` | `mutate_prompt`（从上代回滚经验自学会安全/账单/严重度规则） | OK |
-| **Gen 3** | `gen-3-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | **`6,152 ms` (`-30.9%`)** | **`19,574` (`-38.5%`)** | `mutate_model_tier`（自主把 `classifier` 从 `strong` 降级为 `fast`） | OK |
+| **Gen 0** | `gen-0` | `37.5%` | **`35.0%` / `0.0%`** | `8,907 ms` | `23,190` | Naive baseline tree (broken `urgent` shortcut) | OK |
+| **Gen 1** | `gen-1-cand-2` | `51.7%` | **`51.2%` / `15.0%`** | `7,837 ms` | `23,391` | `mutate_prompt` (rewrote `fast_urgent` to filter fake urgency) | OK |
+| **Gen 2** | `gen-2-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | `6,647 ms` | `31,810` | `mutate_prompt` (learned security/billing/severity rules from rollback log) | OK |
+| **Gen 3** | `gen-3-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | **`6,152 ms` (`-30.9%`)** | **`19,574` (`-38.5%`)** | `mutate_model_tier` (downgraded `classifier` from `strong` → `fast`) | OK |
 
-完整真实谱系图、逐代 Unified Diff 与原始 JSON 见：[`records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md`](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md)
+Full lineage, unified diffs, and raw JSON: [`records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md`](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md)
 
 ```mermaid
 flowchart TD
     gen_0["Gen 0 Baseline<br/>Held-Out Test: 35.0% (0% pass)"]
-    gen_1_cand_1["ROLLED BACK gen-1-cand-1<br/>mutate_prompt | Token 超预算被拦截"]
+    gen_1_cand_1["ROLLED BACK gen-1-cand-1<br/>mutate_prompt | Token budget guard"]
     gen_1_cand_2["PROMOTED Gen 1<br/>mutate_prompt (fast_urgent) | Test: 51.2%"]
-    gen_2_cand_1["ROLLED BACK gen-2-cand-1<br/>mutate_route | 被更优候选淘汰"]
+    gen_2_cand_1["ROLLED BACK gen-2-cand-1<br/>mutate_route | Outperformed by sibling"]
     gen_2_cand_2["PROMOTED Gen 2<br/>mutate_prompt (severity_assessor) | Test: 95.0% (90% pass)"]
     gen_3_cand_2["PROMOTED Gen 3<br/>mutate_model_tier (classifier: strong→fast) | Test: 95.0%, Heavy -38.5%"]
 
@@ -41,22 +43,20 @@ flowchart TD
 
 ---
 
-## 为什么做这个项目？（核心特性）
+## Why `adt`? (Comparison vs. Alternatives)
 
-1. **领域无关的自进化内核（`adt evolve-loop`）**：
-   - 不绑死任何业务场景——工单分流、SQL 生成、缺陷定位、文本抽取、代码审计都能接；
-   - **4 类原子变异算子**：`mutate_prompt`（改节点 SOP）、`mutate_route`（改快筛/分支路由表达式）、`mutate_model_tier`（快/中/强模型分层自动调优）、`mutate_topology`（节点条件剪枝/删冗余节点）；
-   - **严格防过拟合与回滚记忆**：Mutator 只看 `train` 错题、节点耗时热点与 `experience_log.jsonl`，永远看不到 `test.jsonl`；每次进化强制检查 `OVERFIT_WARNING` 并生成标准 `diff` 谱系。
-2. **零外部依赖、纯 Python 3.10+ 标准库**：
-   - 无需安装 LangChain / Ray / Docker，自带安全 AST 表达式求值（无 `eval`）、零依赖 YAML 加载器、多供应商 `GatewayRouter` 与原子会话落盘。
-3. **开箱即用的工具扩展与 MCP Server（高级示例 #2）**：
-   - 附带完整的工具增强型代码仓库审计示例（[`examples/code_repo_audit/`](examples/code_repo_audit/)），支持路径越界拦截、`git diff` 密钥脱敏、`ArtifactManager` 大输出卸载、持久化记忆 `adt memory` 与标准 MCP stdio 服务端（`adt serve-mcp`）。
+| Dimension | `agent-decision-tree` (`adt`) | DSPy / TextGrad | LangGraph / CrewAI | Promptfoo |
+| :--- | :--- | :--- | :--- | :--- |
+| **Runtime Dependencies** | **Zero** (pure Python 3.10+ stdlib) | Heavy ML/SDK stack | Heavy graph/SDK stack | Node.js + config |
+| **Evolution Output** | **White-box `tree.yaml` + `prompts/*.md` + `git diff`** | Compiled optimizer state | Static (manual edits) | Eval reports only |
+| **Optimization Scope** | **Joint**: prompts + routing rules + fast/strong model tiers + topology pruning | Primarily prompts / few-shot | Manual wiring | Eval matrix only |
+| **Overfit & Rollback Guard** | **Strict held-out test isolation + `experience_log.jsonl` + Pareto rollback** | Manual split discipline | None built-in | Manual assertions |
 
 ---
 
-## 3 分钟快速开始
+## 3-Minute Quick Start
 
-### 1. 安装
+### 1. Install (Zero External Dependencies)
 
 ```bash
 git clone https://github.com/lilnuo/agent-decision-tree.git
@@ -64,12 +64,13 @@ cd agent-decision-tree
 pip install -e .
 ```
 
-### 2. 亲眼看决策树自己进化 3 代（`examples/issue_triage`）
+### 2. Watch a Decision Tree Evolve Across 3 Generations
 
 ```bash
 export ADT_API_KEY="sk-your-key"
-export ADT_BASE_URL="https://api.openai.com/v1"   # 或任意 OpenAI 兼容网关
+export ADT_BASE_URL="https://api.openai.com/v1"   # or any OpenAI-compatible gateway
 
+# Task #1: Naive Gen 0 -> self-evolve accuracy + model tiering
 adt evolve-loop \
   --task-dir examples/issue_triage \
   --out-dir archive/my_evolve_run \
@@ -80,73 +81,98 @@ adt evolve-loop \
   --model-strong gpt-4o
 ```
 
-运行结束直接查看 `archive/my_evolve_run/EVOLUTION_REPORT.md` 与冠军基因组 `archive/my_evolve_run/champion/`。
+### 3. Anti-Strawman Test: Evolving a Strong Hand-Crafted Baseline
 
-### 3. 接入你自己的任务（Bring Your Own Task）
+Want to test whether `adt evolve-loop` still improves cost/latency Pareto efficiency when an engineer has **already written a strong 3-stage Gen 0** (all nodes conservatively on `strong` tier, no broken shortcuts)? Run [`examples/issue_triage_strong_baseline/`](examples/issue_triage_strong_baseline/):
 
-只需要建一个目录放 4 个文件：
+```bash
+adt evolve-loop \
+  --task-dir examples/issue_triage_strong_baseline \
+  --out-dir records/runs/evolve-issue-triage-strong-live \
+  --generations 3 \
+  --candidates-per-gen 2 \
+  --model-fast gpt-4o-mini \
+  --model-balanced gpt-4o-mini \
+  --model-strong gpt-4o
+```
+
+Inspect `EVOLUTION_REPORT.md` and `champion/` after completion for the exact Pareto trajectory, Mermaid lineage, and unified diffs.
+
+### 4. Bring Your Own Task
+
+Drop 4 files into any directory:
 
 ```text
 my_task/
-├── tree.yaml        # 初始 Gen 0 行为决策树
-├── prompts/         # 各节点的初始 Markdown 策略
-├── train.jsonl      # 供 LLM Mutator 反思的训练集
-├── test.jsonl       # 严格隔离的盲测集（绝不喂给 Mutator）
-└── evaluator.py     # 实现 evaluate(task, state) -> {"score": 0..1, "passed": bool, "feedback": str}
+├── tree.yaml        # Initial Gen 0 decision tree
+├── prompts/         # Initial Markdown SOP per node
+├── train.jsonl      # Training split visible to the LLM Mutator
+├── test.jsonl       # Strictly held-out test split (never shown to Mutator)
+└── evaluator.py     # evaluate(task, state) -> {"score": 0..1, "passed": bool, "feedback": str}
 ```
 
-然后执行 `adt evolve-loop --task-dir my_task --generations 5`。
+Then run `adt evolve-loop --task-dir my_task --generations 5`.
 
 ---
 
-## 完整实测账单（严格分账，严禁硬编）
+## Complete Honest Benchmark Ledger
 
-> 遵循 [`records/LEDGER.md`](records/LEDGER.md) 铁律：**CI 确定性回归门禁**、**不可变盲测集**与**真实公网 API 实测**严格分表标注，成功与代价同列公示。
+> Following [`records/LEDGER.md`](records/LEDGER.md): deterministic CI regression gates, held-out blind suites, and live public-API runs are **strictly separated**. Every gain and every engineering trade-off is reported verbatim from raw JSON artifacts.
 
-| 验证维度 | 口径 / 模型 | 实测结果 | 溯源记录 |
+| Benchmark | Mode / Models | Verified Result & Honest Trade-Offs | Artifacts |
 | :--- | :--- | :--- | :--- |
-| **自进化决策树实测 (`examples/issue_triage`)** | `live_api` (`30 train / 20 held-out`, `gpt-6-sol` + `6.2-astra` + `6.3-astra`) | 零人工干预 `Gen 0 → Gen 3`：盲测得分 **`35.0% -> 95.0%`**（全对率 **`0% -> 90%`**），延迟 **`-30.9%`**，重模型 Token **`-38.5%`**，`OVERFIT=False` | [EVOLUTION_REPORT.md](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md) · [op-0021](records/operations/op-0021-v070-self-evolving-tree-engine.md) |
-| **代码仓库工具增强 A/B 实测 (`examples/code_repo_audit`)** | `live_api` (`m2_real_e2e_v1`, `N = 10`) | **All-Strong**（`gpt-6.3-astra`）：F1 **`69.6%`** vs Fair 单轮 `48.9%`（10/10 胜，代价 Token `2.72x`）；**Tiered 混搭**：F1 **`61.6%`**（`+12.7pp`）、P50 **`34.9s`**（快单轮 **`32.9%`**）、重模型 Token **`91.4k`**（比单轮还少 **`13.3%`**） | [四方帕累托](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
-| **20 题不可变盲测集 (`e2e_blind_v1`)** | `local`（12 口语/否定对抗 + 8 未见异构仓） | 路由 **`50.0% -> 95.0%`**；整题通过率 **`65.0%`**（诚实暴露 7 题开放边界：局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile`） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) |
-| **CI 确定性回归门禁** | `local`（86 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿，单测 **86/86** | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
+| **Self-Evolving Tree (`examples/issue_triage`)** | `live_api` (`30 train / 20 held-out`, `gpt-6-sol` + `6.2-astra` + `6.3-astra`) | Zero-human `Gen 0 → Gen 3`: held-out score **`35.0% → 95.0%`** (`0% → 90%` exact pass), latency **`-30.9%`**, heavy-model tokens **`-38.5%`**, `OVERFIT=False` | [EVOLUTION_REPORT.md](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md) · [op-0021](records/operations/op-0021-v070-self-evolving-tree-engine.md) |
+| **Strong-Baseline Pareto (`examples/issue_triage_strong_baseline`)** | `live_api` (hand-crafted 3-stage `strong` Gen 0) | Ready-to-run anti-strawman suite (`N/A` live numbers until executed with your API key) | [README](examples/issue_triage_strong_baseline/README.md) |
+| **Code Repo Audit A/B (`examples/code_repo_audit`)** | `live_api` (`m2_real_e2e_v1`, `N = 10`) | **All-Strong** (`gpt-6.3-astra`): F1 **`69.6%`** vs Fair Single-Turn `48.9%` (10/10 wins; trade-off: `2.72x` tokens). **Tiered Mixed**: F1 **`61.6%`** (`+12.7pp`), P50 **`34.9s`** (**`32.9%` faster** than single-turn), heavy-model tokens **`91.4k`** (**`-13.3%`** vs single-turn) | [4-Way Pareto](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
+| **20-Task Immutable Blind Suite (`e2e_blind_v1`)** | `local` (12 adversarial negation + 8 unseen repos) | Routing **`50.0% → 95.0%`**; end-to-end pass **`65.0%`** (7 remaining misses transparently documented in `fail-004`) | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) |
+| **CI Deterministic Regression Gates** | `local` (88+ unit tests + 5 suites / 23 tasks) | All 5 regression gates **100.0%**, Python 3.10–3.12 CI green | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
 
 ---
 
-## 进阶用法（MCP Server / 多供应商网关 / 持久化记忆）
+## Built-In Production Modules (MCP Server, PR Reviewer, Durable Memory, Gateway)
+
+Beyond `adt evolve-loop`, the same zero-dependency runtime ships with:
+
+- **Native MCP stdio Server (`adt serve-mcp`)**: Connect directly to Cursor, Claude Code, or Antigravity (`adt init` scaffolds templates and prints copy-paste MCP config).
+- **Automated GitHub Actions PR Reviewer (`adt review-pr`)**: Copy [`examples/adt-pr-review.yml`](examples/adt-pr-review.yml) into `.github/workflows/` to block leaked `.env`/private keys/inline API tokens (`--fail-on-secrets`), recall repo architectural constraints from `.adt/memory/`, and idempotently update a single PR review comment.
+- **Durable Repo Memory (`adt memory`)**: Namespace-isolated `.adt/memory/` store with write-protection, `git_head_sha` bidirectional provenance, `stale` detection, and idempotency-key deduplication.
+- **Multi-Provider `GatewayRouter`**: Capability/context hard-gating, cache-aware effective pricing, sticky affinity, and sliding-window P90 latency/quality circuit-breaking with failover.
 
 ```bash
-# 运行全部单元测试
+# Run full unit test suite (zero external dependencies)
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 
-# 初始化工作区配置与 MCP 客户端片段
-adt init --dir /path/to/your-repo
+# Preview an automated PR review locally with secret-leak blocking
+adt review-pr --base main --head HEAD --fail-on-secrets
 
-# 启动零依赖 MCP stdio 服务端（接入 Cursor / Claude Code / Antigravity）
+# Add a protected architectural constraint recalled automatically during PR reviews
+adt memory add --type system_constraint --title "Require SQLite WAL" --content "All write connections must enable WAL + BEGIN IMMEDIATE" --protected --source-doc docs/adr/001.md
+
+# Start zero-dependency MCP stdio server
 adt serve-mcp --default-repo /path/to/your-repo
-
-# 运行代码仓库分析示例（本地确定性 / 宿主接力 / 多供应商 API 网关）
-adt run --goal "分析核心入口与模块边界" --repo . --executor local
-adt run --goal "定位登录模块空指针原因" --repo . --executor api --providers config/providers.yaml
 ```
 
 ---
 
-## 仓库结构
+## Repository Structure
 
 ```text
 agent-decision-tree/
 ├── src/adt/
-│   ├── evolution/             # ★ 核心：自进化引擎 (auto_evolve.py)、Reflector、Evolver、Comparator、ExperienceLog
-│   ├── engine/                # 声明式行为树引擎、黑板状态、Gatekeeper、ArtifactManager、原子会话与 RepoMemory
-│   ├── executors/             # OpenAI 兼容执行器（含按 tier 裁剪与黑板透传）、HostBridge、LocalDeterministic
-│   ├── gateway/               # 多供应商硬门槛路由、缓存有效价、滑动窗口 P90/质量熔断
-│   ├── mcp/                   # 零依赖 MCP JSON-RPC 2.0 stdio 服务端 (`adt serve-mcp`)
-│   ├── tools/                 # 可选代码仓库工具（路径越界拦截、密钥脱敏、git diff 与白名单单测）
-│   └── utils/                 # 安全 AST 条件求值、零依赖 YAML 加载器与 Prompt 加载
+│   ├── evolution/             # Core self-evolving engine (auto_evolve.py), Reflector, Evolver, Comparator, ExperienceLog
+│   ├── engine/                # Declarative behavior-tree engine, Blackboard, Gatekeeper, ArtifactManager, Session & RepoMemory
+│   ├── executors/             # OpenAI-compatible executor (tier-aware pruning + blackboard), HostBridge, LocalDeterministic
+│   ├── gateway/               # Multi-provider hard-gate router, cache-aware pricing, P90 circuit-breaker & failover
+│   ├── mcp/                   # Zero-dependency MCP JSON-RPC 2.0 stdio server (`adt serve-mcp`)
+│   ├── pr_review.py           # Automated GitHub PR reviewer (`adt review-pr`) with secret gates & idempotent comments
+│   ├── tools/                 # Repo tools (path confinement, secret redaction, git diff, safe test runner)
+│   └── utils/                 # Safe AST expression evaluator, zero-dep YAML loader, prompt loader
 ├── examples/
-│   ├── issue_triage/          # ★ 示例 #1：通用工单分流自进化任务（30 train / 20 held-out test / evaluator.py）
-│   └── code_repo_audit/       # 示例 #2：工具增强型代码仓库审计与 MCP 接入
-├── benchmarks/                # 5 套确定性回归门禁 + 20 题盲测集 + M2 真实 API 评测集
-├── tests/                     # 86 项全量单元测试（覆盖自进化循环、引擎、网关、安全护栏、记忆与 MCP）
-└── records/                   # 操作总台账 LEDGER、失败样例库 failures/、真实进化报告与原始 JSON
+│   ├── issue_triage/                  # Example #1: Naive Gen 0 -> self-evolving issue triage (30 train / 20 held-out)
+│   ├── issue_triage_strong_baseline/  # Example #2: Anti-strawman strong 3-stage Gen 0 Pareto optimization benchmark
+│   ├── code_repo_audit/               # Example #3: Tool-augmented code repo audit & MCP integration
+│   └── adt-pr-review.yml              # Copy-paste GitHub Actions PR review workflow
+├── benchmarks/                # 5 deterministic regression gates + 20-task blind suite + M2 live API suite
+├── tests/                     # Full zero-dependency unit test suite
+└── records/                   # LEDGER, failure postmortems (`failures/`), live evolution reports & raw JSON
 ```
