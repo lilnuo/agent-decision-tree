@@ -226,7 +226,9 @@ def main(argv: list[str] | None = None) -> int:
     p_pr.add_argument("--base", default=None, help="Base git ref (e.g. origin/main)")
     p_pr.add_argument("--head", default="HEAD", help="Head git ref (default: HEAD)")
     p_pr.add_argument("--tree", default="config/tree.yaml", help="Path to tree YAML")
-    p_pr.add_argument("--executor", default="local", choices=["local", "api"])
+    p_pr.add_argument("--executor", default="auto", choices=["auto", "local", "api"])
+    p_pr.add_argument("--model", default=None, help="Optional LLM model ID for PR diff review")
+    p_pr.add_argument("--base-url", default=None, help="Optional OpenAI-compatible base URL")
     p_pr.add_argument("--providers", default=None, help="Optional providers.yaml for multi-provider routing")
     p_pr.add_argument(
         "--gateway-strategy",
@@ -526,11 +528,9 @@ def main(argv: list[str] | None = None) -> int:
                 base_ref=args.base,
                 head_ref=args.head,
                 tree_path=args.tree,
-                executor=_build_executor(
-                    args.executor,
-                    providers_path=args.providers,
-                    gateway_strategy=args.gateway_strategy,
-                ),
+                executor_mode=args.executor,
+                model=args.model,
+                base_url=args.base_url,
                 memory_dir=args.memory_dir,
                 namespace=args.namespace,
                 pr_title=args.pr_title,

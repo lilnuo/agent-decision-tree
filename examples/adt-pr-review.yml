@@ -1,5 +1,6 @@
 # Copy this file to `.github/workflows/adt-pr-review.yml` in your repository.
-# Zero-dependency AI + Deterministic PR Reviewer powered by agent-decision-tree:
+# Zero-dependency Tech-Lead PR Reviewer powered by agent-decision-tree:
+# - Compares PR vs Before: Pros, Cons/Risks, and Actionable Code Suggestions (when ADT_API_KEY is set)
 # - Blocks leaked `.env` / private keys / inline API tokens before they reach any LLM
 # - Recalls repo architectural constraints & rejected approaches from `.adt/memory/`
 # - Updates a single idempotent PR review comment on every push
@@ -30,17 +31,19 @@ jobs:
       - name: Install agent-decision-tree (zero external dependencies)
         run: pip install "git+https://github.com/lilnuo/agent-decision-tree.git"
 
-      - name: Run deterministic + memory-aware PR review
+      - name: Run Before-vs-After Pros/Cons PR review
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional: add OPENAI_API_KEY (or DeepSeek/OpenAI-compatible base URL) and switch --executor to `api`
-          # OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          # OPENAI_BASE_URL: https://api.deepseek.com/v1
-          # OPENAI_MODEL: deepseek-chat
+          # Add ADT_API_KEY (and optional ADT_BASE_URL / ADT_MODEL_STRONG) in Repo Settings -> Secrets -> Actions
+          # to unlock full LLM Before-vs-After Pros/Cons & actionable suggestions; without a key, falls back to local checks.
+          ADT_API_KEY: ${{ secrets.ADT_API_KEY }}
+          ADT_BASE_URL: ${{ secrets.ADT_BASE_URL }}
+          ADT_MODEL_STRONG: ${{ secrets.ADT_MODEL_STRONG }}
         run: |
           adt review-pr \
             --base "origin/${{ github.base_ref }}" \
             --head HEAD \
-            --executor local \
+            --pr-title "${{ github.event.pull_request.title }}" \
+            --executor auto \
             --post-comment \
             --fail-on-secrets
