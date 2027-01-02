@@ -45,3 +45,8 @@
    - 更新 `tests/test_engine_and_comparator.py` 对 `config/tree.yaml` 版本号断言（`0.1.1/0.1.0 -> 0.1.2/0.1.1`）；
    - **`Ran 110 tests in 12.315s — OK`**；
    - **5 套 CI 确定性回归门禁全部 `1.0`**（`analyze=51.3ms`, `polyglot=83.6ms`, `web=75.2ms`, `build_fix=466.1ms`, `gateway_routing=1.0/1.0/1.0`）。
+
+## 6. 收尾 Bug 修复与 `v0.11.0` 发版
+- 修复 `src/adt/engine/tree_engine.py` 中 `infer_signals` 的既有误劫持缺陷：新增 `_TRACEBACK_RE`（`Traceback` / `*Error:` / `*Exception:` / `报错:` / `异常堆栈` / `stack trace`），且受 `not concept_without_repo` 约束，避免 `"审计...工具异常"`、`"异常退出"` 等日常中文词误标 `has_traceback=True` 劫持进 `fast_path_debug`。
+- 在 `tests/test_v011_self_evolve_adt_task.py` 新增回归单测 `test_infer_signals_does_not_hijack_chinese_exception_noun`（覆盖误劫持负样本 + 4 类真堆栈正样本）。
+- 版本号（`src/adt/__init__.py`、`pyproject.toml`）升至 `0.11.0`；全量回归 **`Ran 111 tests in 12.327s — OK`**，5 套 CI 门禁全部 `1.0`，`e2e_blind_v1` `route_accuracy=0.95` / `gatekeeper_pass_rate=0.95` 零回归。

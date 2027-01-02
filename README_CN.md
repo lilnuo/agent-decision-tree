@@ -168,7 +168,8 @@ my_task/
 | **代码仓库工具增强 A/B 实测 (`examples/code_repo_audit`)** | `live_api` (`m2_real_e2e_v1`, `N = 10`) | **All-Strong**（`gpt-6.3-astra`）：F1 **`69.6%`** vs Fair 单轮 `48.9%`（10/10 胜，代价 Token `2.72x`）；**Tiered 混搭**：F1 **`61.6%`**（`+12.7pp`）、P50 **`34.9s`**（快单轮 **`32.9%`**）、重模型 Token **`91.4k`**（比单轮还少 **`13.3%`**） | [四方帕累托](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
 | **20 题不可变盲测集 (`e2e_blind_v1`)** | `local`（12 口语/否定对抗 + 8 未见异构仓） | 路由 **`50.0% -> 95.0%`**；整题通过率 **`65.0%`**（诚实暴露 7 题开放边界：局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile`） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) |
 | **多分支客服路由基准 (`examples/support_router_multibranch`)** | `live_api`（`50 train / 50 held-out`, `gpt-6-sol` + `6.2-sol` + `6.2-astra` + `6.3-astra`, 3 元组缓存定价） | **`v0.10.0`**（`14m38s`, `$9.36` vs `$16.0` 上限）：盲测 **`98.4%/94.0% → 98.8%/98.0%`**，重模型 Token **`-51.9%`**，含缓存 USD **`$2.71173 → $1.25017` (`-53.9%`)**，总 Token `-4.2%`，延迟 `+12.6%`，`OVERFIT=False`（`0/6` 失效、`pruned=2`、`merge=1/1`、`切亲=1`；口径提示：含缓存 USD 混入缓存预热波动） | [EVOLUTION_REPORT.md](records/runs/evolve-support-router-multibranch-v010-live/EVOLUTION_REPORT.md) · [op-0028](records/operations/op-0028-v010-multibranch-live-api-run.md) |
-| **CI 确定性回归门禁** | `local`（108 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
+| **ADT 自我进化出厂默认树 (`examples/self_evolve_adt`)** | `live_api`（`12 train / 8 held-out`, `tree.yaml v0.1.1 → v0.1.2`, `gpt-6-sol` + `6.2-sol` + `6.2-astra` + `6.3-astra`） | **`v0.11.0`**（`31m08s`, `$13.77` vs `$16.0` 上限）：自主取消 `repo_mapper.md` 硬凑 `3~8` 引用下限；盲测 **`66.0%/25.0% → 75.0%/62.5%`**，延迟 **`-33.1%`**，`failed_calls 1/1→0/0`，`OVERFIT=False`（诚实代价：无缓存目录价 **`+6.5%`**、实付含缓存 `-2.7%`、总 Token `+10.4%`）；已过 4 道门禁回填默认树 | [EVOLUTION_REPORT.md](records/runs/evolve-self-adt-v011-live/EVOLUTION_REPORT.md) · [op-0029](records/operations/op-0029-v011-self-evolve-adt-own-tree.md) |
+| **CI 确定性回归门禁** | `local`（111 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，`e2e_blind_v1` 路由 **95.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
 
 ---
 
@@ -209,6 +210,7 @@ agent-decision-tree/
 │   ├── issue_triage/                  # 示例 #1：通用工单分流自进化任务（30 train / 20 held-out test）
 │   ├── issue_triage_strong_baseline/  # 示例 #2：反稻草人强基线帕累托降本自进化任务
 │   ├── support_router_multibranch/    # 示例 #3：多分支路由 + 动态升档基准（50 train / 50 held-out，已完成 live_api 首跑）
+│   ├── self_evolve_adt/               # 示例 #4：真吃自家狗粮——进化 ADT 出厂默认树（12 train / 8 held-out）
 │   └── code_repo_audit/               # 可选示例：工具增强型代码仓库审计与 MCP 接入
 ├── benchmarks/                # 5 套确定性回归门禁 + 20 题盲测集 + M2 真实 API 评测集
 ├── tests/                     # 全量零依赖单元测试

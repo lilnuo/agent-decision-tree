@@ -117,6 +117,32 @@ class TestV011SelfEvolveAdtTask(unittest.TestCase):
         self.assertEqual(r_bad["score"], 0.0)
         self.assertFalse(r_bad["passed"])
 
+    def test_infer_signals_does_not_hijack_chinese_exception_noun(self) -> None:
+        engine = BehaviorTreeEngine.from_yaml(SELF_DIR / "tree.yaml")
+
+        audit_goal = "审计原生 MCP stdio JSON-RPC 2.0 服务端如何分发工具请求并隔离单次工具异常"
+        audit_sig = infer_signals({"user_goal": audit_goal, "repo_path": "."})
+        self.assertFalse(audit_sig["has_traceback"])
+        _, audit_target, _ = engine._route(audit_sig)
+        self.assertEqual(audit_target, "branch_analyze")
+
+        fix_goal = "修复工作区指纹单测复用机制在未跟踪文件变更或异常退出时漏失效的 bug，给出补丁方案"
+        fix_sig = infer_signals({"user_goal": fix_goal, "repo_path": "."})
+        self.assertFalse(fix_sig["has_traceback"])
+        _, fix_target, _ = engine._route(fix_sig)
+        self.assertEqual(fix_target, "branch_build_fix")
+
+        for tb_goal in (
+            "Traceback: ValueError in parser",
+            "TypeError: cannot unpack non-iterable NoneType",
+            "帮我排查这个报错: ConnectionResetError: reset by peer",
+            "异常堆栈显示死锁",
+        ):
+            tb_sig = infer_signals({"user_goal": tb_goal, "repo_path": "."})
+            self.assertTrue(tb_sig["has_traceback"], tb_goal)
+            _, tb_target, _ = engine._route(tb_sig)
+            self.assertEqual(tb_target, "fast_path_debug", tb_goal)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-decision-tree"
-version = "0.10.0"
+version = "0.11.0"
 description = "Zero-dependency self-evolving Agent decision-tree engine with white-box YAML+Markdown genomes, Train/Held-Out Pareto cost optimization, and multi-provider LLM gateway."
 readme = "README.md"
 license = {text = "MIT"}

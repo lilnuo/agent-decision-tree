@@ -29,6 +29,10 @@ _CONCEPT_EXPLAIN_RE = re.compile(
     r"解释|讲清楚|讲一下|原理|概念|通俗|为什么.{0,12}(?:不能|会|要)|what\s+is\b|how\s+does\b|explain\b",
     re.IGNORECASE,
 )
+_TRACEBACK_RE = re.compile(
+    r"\bTraceback\b|[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\s*:|\b(?:Error|Exception):\s|报错\s*[:：]|异常堆栈|stack\s*trace",
+    re.IGNORECASE,
+)
 _VALID_INTENTS = {
     "fix_bug",
     "refactor",
@@ -50,14 +54,6 @@ def infer_signals(task_input: dict[str, Any]) -> dict[str, Any]:
     ctx = dict(task_input)
     ctx.setdefault("goal_lower", low)
     ctx.setdefault("has_repo_path", bool(repo_path))
-    ctx.setdefault(
-        "has_traceback",
-        any(tok in goal for tok in ("Traceback", "Error:", "Exception", "报错", "异常")),
-    )
-    ctx.setdefault("has_error_log", "error" in low or "stack" in low or "失败" in goal)
-    ctx.setdefault("target_file_count", len(task_input.get("target_files", [])))
-    ctx.setdefault("depth", "medium")
-    ctx.setdefault("task_complexity", "medium")
 
     readonly_negated = bool(_READONLY_NEGATION_RE.search(goal))
     concept_without_repo = (not ctx["has_repo_path"]) and bool(_CONCEPT_EXPLAIN_RE.search(goal))
@@ -68,6 +64,15 @@ def infer_signals(task_input: dict[str, Any]) -> dict[str, Any]:
         tok in low
         for tok in ("修bug", "修复", "补丁", "重构", "写代码", "改代码", "新增功能", "加个", "补个", "fix ", "refactor", "patch")
     )
+
+    ctx.setdefault(
+        "has_traceback",
+        bool(_TRACEBACK_RE.search(goal)) and not concept_without_repo,
+    )
+    ctx.setdefault("has_error_log", "error" in low or "stack" in low or "失败" in goal)
+    ctx.setdefault("target_file_count", len(task_input.get("target_files", [])))
+    ctx.setdefault("depth", "medium")
+    ctx.setdefault("task_complexity", "medium")
 
     ctx.setdefault("needs_design", any(tok in low for tok in ("设计", "架构", "方案", "refactor")))
     ctx.setdefault(

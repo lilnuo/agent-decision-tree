@@ -254,3 +254,4 @@
   - 双口径 USD 诚实披露真实代价：无缓存目录价 `$2.68974 → $2.86551`（`+6.5%`）、总 Token `+10.4%`、重模型 `+7.3%`（实付含缓存 `-2.7%`）；
   - 预检另暴露 `infer_signals` 匹配中文 `"异常"` 误触发 `has_traceback=True` 的既有缺陷（待下轮修复）。
 - **门禁回填**：4 项门禁全过，已回填 `src/adt/defaults/`、`config/tree.yaml`（`0.1.2`）与 `prompts/repo_mapper.md`；`110/110` 单测 + 5 套 CI 回归门禁 `100.0%`，留本地分支 `feat/v0.11.0-self-evolve-own-tree` 待人工审阅 diff 后合并。
+- **Bug 修复与发版（`v0.11.0`）**：新增 `_TRACEBACK_RE` 修复 `infer_signals` 中文裸词 `"异常"` 误触发 `has_traceback=True` 劫持审计/补丁题进 `fast_path_debug` 的漏洞，补齐回归单测；全量 `111/111` 单测 + 5 套 CI 门禁 `100.0%` + `e2e_blind_v1` `95.0%` 零回归，合入 `main` 并推送远端。
