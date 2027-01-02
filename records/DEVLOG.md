@@ -226,3 +226,22 @@
   - `gen-2-merge-1` 首次在真 API 触发并直接双杀双亲（`mutate_prompt` + `mutate_model_tier(escalate_to_tier=strong)` 合成 Train `96.7%` / USD `-30.9%`，0 额外 Mutator 调用）；
   - Gen 3 依据 `node_traces` 归因删掉冗余 `classifier`，终版 `gen-3-cand-2` 达成 **USD `$3.33006 → $1.89290`（`-43.2%`）、Token `-46.7%`、盲测延迟 `-25.7%`、Held-Out `91.2%/70% → 92.5%/80%`**；
   - 诚实暴露 3 处待微调点：2/6 提案超 `4,500` 字符限制失效（需写入 Mutator system prompt）、`minibatch_pruned=0` 未提速、预算检查未为最终 Held-Out test 预留缓冲（微超 `$0.587`）。
+
+### Phase 22：`v0.10.0` P0+P1 加固、模块化拆分、异常收紧与 100 题多分支基准（`op-0027`）
+- **Phase A (`a7d10bf`)**：补齐 AST `_` 私有属性拦截、升档契约自动注入与 `__escalation_draft__` 草稿透传、`--tier-prices` 3 元组缓存命中计费，以及激活 `pareto_frontier`（`pareto_inspirations` + 停滞切亲）。
+- **Phase B**：
+  1. 将 `1,920` 行 `auto_evolve.py` 拆分为 `genome.py` / `pareto.py` / `mutator.py` / `report.py` / `runner.py` 五个无环模块，`auto_evolve.py` 瘦身为 65 行向后兼容门面；
+  2. 顺手抓出并修掉 Phase A 潜伏兼容 Bug：`runner.py` 用 `inspect.signature` 检测自定义 `mutator_override.propose` 是否接受 `pareto_inspirations`，消除 `test_v070` 在 `gen-0` 留存前沿时的偶发 `TypeError`；
+  3. 收紧 `utils/paths.py`、`engine/tree_engine.py`、`genome.py`、`pareto.py`、`runner.py` 的非隔离宽泛 `except Exception`；
+  4. 新增 `examples/support_router_multibranch/`（`50 train / 50 held-out`，`1` 快路径 + `3` 异构分支 + 动态升档，含对抗路由陷阱，`live_api` 如实标 `N/A`）。
+- **验证**：`105/105` 单测全绿（`12.394s`），5 套 CI 确定性回归门禁全部 `100.0%`，`.env` 未跟踪；留本地分支待拍板合入/推送或补跑真 API。
+
+### Phase 23：`v0.10.0` 多分支 100 题基准真 API 首跑（`op-0028`）
+- **实跑前堵漏（`2e427bf`）**：发现非仓库链路 `_compact_blackboard` 丢掉了上游结构化 `data`、且多分支数据集缺少 `input_context`，先修完并通过 `106/106` 单测后再花钱开跑。
+- **全机制真实触发（`14m 38s`, `$9.360239 / $16.0`）**：
+  - `0/6` 提案失效；`gen-1-merge-1` 零成本合并双亲达成 Train `100.0%` / Held-Out `98.8% (98.0% pass)` / Train USD `-40.2%`；
+  - `minibatch_pruned=2`（`gen-2-cand-1` 与 `gen-3-cand-1` 在 `16/50` 提前剪枝）；
+  - `frontier_parent_switches=1`（Gen 3 切至被拒前沿节点 `gen-2-cand-2`，演化出 `gen-3-cand-2`）；
+  - 运行时动态升档在 `incident_classifier` / `tech_triager` / `incident_commander` 均有真实触发；
+  - 终版 `gen-3-cand-2`：Held-Out **`98.4%/94.0% → 98.8%/98.0%`**，重模型 Token **`-51.9%`**，含缓存 USD **`$2.71173 → $1.25017`（`-53.9%`）**，延迟 `+12.6%`，`OVERFIT=False`。
+- **诚实短板**：含缓存 USD 降幅混入了网关缓存预热差（`billing_policy_checker` `$0.0093 → $0.0031/1k tok`），且 Gen 0 起点偏高（`96.4%/98.4%`）；后续可补“无缓存理论 USD”口径消除预热干扰。

@@ -14,6 +14,8 @@ def _eval_node(node: ast.AST, context: dict[str, Any]) -> Any:
     if isinstance(node, ast.Name):
         return context.get(node.id)
     if isinstance(node, ast.Attribute):
+        if node.attr.startswith("_"):
+            raise ValueError(f"Access to private or dunder attribute '{node.attr}' is forbidden")
         base = _eval_node(node.value, context)
         if isinstance(base, dict):
             return base.get(node.attr)

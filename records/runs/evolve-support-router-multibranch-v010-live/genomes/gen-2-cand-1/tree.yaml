@@ -1,0 +1,75 @@
+version: "gen-2-cand-1"
+parent_version: "gen-1-merge-1"
+name: "support-router-multibranch"
+description: "Multi-branch customer support router benchmark (1 fast-path + 3 heterogeneous branches with dynamic escalation, 50 train / 50 strictly held-out test) for evaluating white-box decision-tree evolution."
+
+settings:
+  default_timeout_ms: 60000
+  max_retries_per_node: 0
+  enable_repo_cache: false
+
+root:
+  id: "support_router"
+  type: "router"
+  fast_rules:
+    - match: "('password' in goal_lower or 'reset' in goal_lower or 'invoice' in goal_lower or 'receipt' in goal_lower or 'documentation' in goal_lower or 'api docs' in goal_lower) and 'outage' not in goal_lower and 'breach' not in goal_lower and 'unauthorized' not in goal_lower"
+      target: "fast_faq_responder"
+  branches:
+    - condition: "'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower or ('unauthorized' in goal_lower and ('unauthorized access' in goal_lower or 'unauthorized login' in goal_lower or 'unauthorized activity' in goal_lower or 'unauthorized account' in goal_lower or not ('chargeback' in goal_lower or 'subscription' in goal_lower or 'billing' in goal_lower or 'refund' in goal_lower or 'overcharged' in goal_lower or 'double billed' in goal_lower)))"
+      target: "security_incident_pipeline"
+    - condition: "'refund' in goal_lower or 'double billed' in goal_lower or 'overcharged' in goal_lower or 'chargeback' in goal_lower or 'billing' in goal_lower or 'subscription' in goal_lower or 'credit' in goal_lower"
+      target: "billing_refund_pipeline"
+    - condition: "always"
+      target: "technical_support_pipeline"
+
+fast_paths:
+  fast_faq_responder:
+    type: "agent"
+    role: "Self-Serve FAQ Responder"
+    model_tier: "fast"
+    tools: []
+
+branches:
+  security_incident_pipeline:
+    type: "sequence"
+    children:
+      - id: "incident_classifier"
+        type: "agent"
+        role: "Security & Outage Classifier"
+        model_tier: "balanced"
+        escalate_to_tier: "strong"
+        escalate_when: "status != 'ok' or confidence < 0.8 or needs_escalation"
+        tools: []
+      - id: "incident_commander"
+        type: "agent"
+        role: "Incident Commander"
+        model_tier: "strong"
+        tools: []
+
+  billing_refund_pipeline:
+    type: "sequence"
+    children:
+      - id: "billing_policy_checker"
+        type: "agent"
+        role: "Billing Policy Checker"
+        model_tier: "strong"
+        tools: []
+      - id: "refund_resolver"
+        type: "agent"
+        role: "Refund & Credit Resolver"
+        model_tier: "strong"
+        tools: []
+
+  technical_support_pipeline:
+    type: "sequence"
+    children:
+      - id: "tech_responder"
+        type: "agent"
+        role: "Technical Support Specialist"
+        model_tier: "balanced"
+        tools: []
+
+gatekeeper:
+  id: "final_gatekeeper"
+  deterministic_checks:
+    - "output_schema_valid"

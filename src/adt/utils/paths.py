@@ -32,7 +32,7 @@ def build_ssl_context() -> ssl.SSLContext:
         import certifi  # type: ignore[import-not-found]
 
         return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
+    except (ImportError, OSError):
         return ssl.create_default_context()
 
 

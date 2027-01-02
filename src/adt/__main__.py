@@ -165,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     p_eloop.add_argument(
         "--tier-prices",
         default=None,
-        help="Optional JSON map of tier/model -> [input_per_1m_usd, output_per_1m_usd] for single-endpoint USD Pareto",
+        help="Optional JSON map of tier/model -> [input_per_1m, output_per_1m] or [input_per_1m, output_per_1m, cached_read_per_1m] for single-endpoint USD Pareto",
     )
     p_eloop.add_argument(
         "--minibatch-size",

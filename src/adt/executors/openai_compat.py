@@ -73,7 +73,12 @@ def _compact_tool_facts(tool_facts: dict[str, Any], tier: str) -> dict[str, Any]
     return out
 
 
-def _compact_blackboard(blackboard: dict[str, Any], *, current_tool_names: set[str]) -> dict[str, Any]:
+def _compact_blackboard(
+    blackboard: dict[str, Any],
+    *,
+    current_tool_names: set[str],
+    include_compact_data: bool = False,
+) -> dict[str, Any]:
     """Keep upstream blackboard minimal for LLM API calls (high signal, minimal input tokens)."""
     raw = _summarize_blackboard(blackboard, current_tool_names=current_tool_names)
     compact: dict[str, Any] = {}
@@ -93,6 +98,9 @@ def _compact_blackboard(blackboard: dict[str, Any], *, current_tool_names: set[s
             data_obj = val.get("data")
             if isinstance(data_obj, dict) and "patch_proposal" in data_obj:
                 entry["patch_proposal"] = data_obj["patch_proposal"]
+            elif include_compact_data and isinstance(data_obj, dict) and data_obj:
+                if len(json.dumps(data_obj, ensure_ascii=False)) <= 600:
+                    entry["data"] = data_obj
             compact[key] = entry
         else:
             compact[key] = val
@@ -223,15 +231,28 @@ class OpenAICompatExecutor:
             )
         if prompt_text:
             system_prompt = f"{system_prompt}\n\n---\n{prompt_text}"
+        if node_cfg.get("escalate_to_tier"):
+            esc_when = str(
+                node_cfg.get("escalate_when")
+                or "status == 'failed' or not has_data or confidence < 0.75 or needs_escalation"
+            )
+            if "confidence" in esc_when or "needs_escalation" in esc_when:
+                system_prompt += (
+                    '\n\nEscalation contract: Include numeric "confidence" (0.0-1.0, calibrated honestly) '
+                    'and boolean "needs_escalation" inside `data` so uncertain cases can escalate to a stronger model.'
+                )
         pruned_facts = _compact_tool_facts(tool_facts, tier)
         user_payload: dict[str, Any] = {
             "user_goal": task_input.get("user_goal", ""),
             "upstream_blackboard": _compact_blackboard(
                 blackboard,
                 current_tool_names=set(tool_facts.keys()),
+                include_compact_data=not has_repo,
             ),
             "gatekeeper_feedback": blackboard.get("gatekeeper_feedback"),
         }
+        if isinstance(blackboard.get("__escalation_draft__"), dict):
+            user_payload["escalation_context"] = blackboard["__escalation_draft__"]
         if pruned_facts:
             user_payload["tool_facts"] = pruned_facts
         if isinstance(task_input.get("input_context"), dict) and task_input["input_context"]:

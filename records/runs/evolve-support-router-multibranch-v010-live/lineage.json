@@ -1,0 +1,840 @@
+{
+  "task_name": "support_router_multibranch",
+  "mode": "live_api",
+  "timestamp": "2027-01-02T18:58:19+08:00",
+  "generations": 3,
+  "candidates_per_gen": 2,
+  "train_size": 50,
+  "test_size": 50,
+  "tier_models": {
+    "fast": "gpt-6-sol",
+    "balanced": "gpt-6.2-sol",
+    "strong": "gpt-6.2-astra"
+  },
+  "heavy_model": "gpt-6.2-astra",
+  "mutator_model": "gpt-6.3-astra",
+  "mutator_tokens_used": 25353,
+  "providers_path": null,
+  "pricing_enabled": true,
+  "minibatch_size": 16,
+  "minibatch_pruned_count": 2,
+  "merges_attempted": 1,
+  "merges_promoted": 1,
+  "frontier_parent_switches": 1,
+  "cumulative_cost_usd": 9.360239,
+  "budget_exhausted": false,
+  "pareto_frontier": [
+    {
+      "genome_id": "gen-3-cand-2",
+      "generation": 3,
+      "train_score": 1.0,
+      "train_pass_rate": 1.0,
+      "train_tokens": 252038,
+      "train_cost_usd": 0.55401,
+      "train_latency_ms": 8960.43,
+      "mutation": {
+        "op": "mutate_model_tier",
+        "node_id": "refund_resolver",
+        "new_tier": "balanced",
+        "escalate_to_tier": "strong",
+        "escalate_when": "status != 'ok'"
+      }
+    },
+    {
+      "genome_id": "gen-2-cand-2",
+      "generation": 2,
+      "train_score": 0.988,
+      "train_pass_rate": 0.98,
+      "train_tokens": 279841,
+      "train_cost_usd": 0.799853,
+      "train_latency_ms": 8489.61,
+      "mutation": {
+        "op": "mutate_model_tier",
+        "node_id": "incident_commander",
+        "new_tier": "balanced",
+        "escalate_to_tier": "strong",
+        "escalate_when": "status != 'ok'"
+      }
+    },
+    {
+      "genome_id": "gen-1-cand-1",
+      "generation": 1,
+      "train_score": 0.984,
+      "train_pass_rate": 0.94,
+      "train_tokens": 252451,
+      "train_cost_usd": 1.080382,
+      "train_latency_ms": 8457.94,
+      "mutation": {
+        "op": "mutate_route",
+        "action": "replace_branch_condition",
+        "old_condition": "'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'unauthorized' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower",
+        "new_condition": "'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower or ('unauthorized' in goal_lower and ('unauthorized access' in goal_lower or 'unauthorized login' in goal_lower or 'unauthorized activity' in goal_lower or 'unauthorized account' in goal_lower or not ('chargeback' in goal_lower or 'subscription' in goal_lower or 'billing' in goal_lower or 'refund' in goal_lower or 'overcharged' in goal_lower or 'double billed' in goal_lower)))"
+      }
+    }
+  ],
+  "champion_dir": "/Users/lilinuo/Desktop/game/agent-decision-tree/records/runs/evolve-support-router-multibranch-v010-live/champion",
+  "final_champion_id": "gen-3-cand-2",
+  "champion_history": [
+    {
+      "generation": 0,
+      "genome_id": "gen-0",
+      "parent_id": null,
+      "mutation": null,
+      "hypothesis": "Initial baseline",
+      "selection_reason": "baseline",
+      "overfit_warning": false,
+      "diff": "",
+      "train_summary": {
+        "genome_id": "gen-0",
+        "sample_size": 50,
+        "avg_score": 0.964,
+        "pass_rate": 0.92,
+        "avg_latency_ms": 8505.04,
+        "p95_latency_ms": 14333.22,
+        "total_llm_calls": 100,
+        "failed_calls": 0,
+        "sample_errors": [],
+        "total_tokens": 275647,
+        "total_cost_usd": 1.464658,
+        "tokens_by_model": {
+          "gpt-6-sol": 70849,
+          "gpt-6.2-sol": 83245,
+          "gpt-6.2-astra": 121553
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.143344,
+          "gpt-6.2-sol": 0.197146,
+          "gpt-6.2-astra": 1.124168
+        },
+        "route_counts": {
+          "fast_faq_responder": 14,
+          "security_incident_pipeline": 13,
+          "billing_refund_pipeline": 11,
+          "technical_support_pipeline": 12
+        },
+        "node_hotspots": {
+          "fast_faq_responder": {
+            "calls": 14,
+            "tokens": 70849,
+            "avg_latency_ms": 4002.1,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.143344
+          },
+          "incident_classifier": {
+            "calls": 21,
+            "tokens": 36719,
+            "avg_latency_ms": 4357.6,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.172736
+          },
+          "incident_commander": {
+            "calls": 13,
+            "tokens": 31862,
+            "avg_latency_ms": 4241.8,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.292752
+          },
+          "billing_policy_checker": {
+            "calls": 11,
+            "tokens": 30556,
+            "avg_latency_ms": 4491.9,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.28304
+          },
+          "refund_resolver": {
+            "calls": 11,
+            "tokens": 35842,
+            "avg_latency_ms": 3720.9,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.314832
+          },
+          "tech_triager": {
+            "calls": 18,
+            "tokens": 39373,
+            "avg_latency_ms": 4617.3,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.187758
+          },
+          "tech_responder": {
+            "calls": 12,
+            "tokens": 30446,
+            "avg_latency_ms": 4087.5,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.070196
+          }
+        }
+      },
+      "test_summary": {
+        "genome_id": "gen-0",
+        "sample_size": 50,
+        "avg_score": 0.984,
+        "pass_rate": 0.94,
+        "avg_latency_ms": 7980.44,
+        "p95_latency_ms": 14177.3,
+        "total_llm_calls": 100,
+        "failed_calls": 0,
+        "sample_errors": [],
+        "total_tokens": 273395,
+        "total_cost_usd": 1.247075,
+        "tokens_by_model": {
+          "gpt-6-sol": 69701,
+          "gpt-6.2-sol": 86347,
+          "gpt-6.2-astra": 117347
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.076018,
+          "gpt-6.2-sol": 0.182048,
+          "gpt-6.2-astra": 0.98901
+        },
+        "route_counts": {
+          "fast_faq_responder": 14,
+          "security_incident_pipeline": 12,
+          "billing_refund_pipeline": 12,
+          "technical_support_pipeline": 12
+        },
+        "node_hotspots": {
+          "fast_faq_responder": {
+            "calls": 14,
+            "tokens": 69701,
+            "avg_latency_ms": 4032.3,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.076018
+          },
+          "incident_classifier": {
+            "calls": 20,
+            "tokens": 40032,
+            "avg_latency_ms": 4044.5,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.202474
+          },
+          "incident_commander": {
+            "calls": 12,
+            "tokens": 26480,
+            "avg_latency_ms": 4411.9,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.247008
+          },
+          "billing_policy_checker": {
+            "calls": 12,
+            "tokens": 35937,
+            "avg_latency_ms": 4262.8,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.294555
+          },
+          "refund_resolver": {
+            "calls": 12,
+            "tokens": 31801,
+            "avg_latency_ms": 3720.3,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.217454
+          },
+          "tech_triager": {
+            "calls": 18,
+            "tokens": 34410,
+            "avg_latency_ms": 3792.0,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.139058
+          },
+          "tech_responder": {
+            "calls": 12,
+            "tokens": 35034,
+            "avg_latency_ms": 3721.0,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.070508
+          }
+        }
+      }
+    },
+    {
+      "generation": 1,
+      "genome_id": "gen-1-merge-1",
+      "parent_id": "gen-1-cand-1+gen-1-cand-2",
+      "mutation": {
+        "op": "merge_crossover",
+        "parents": [
+          "gen-1-cand-1",
+          "gen-1-cand-2"
+        ],
+        "mutations": [
+          {
+            "op": "mutate_route",
+            "action": "replace_branch_condition",
+            "old_condition": "'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'unauthorized' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower",
+            "new_condition": "'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower or ('unauthorized' in goal_lower and ('unauthorized access' in goal_lower or 'unauthorized login' in goal_lower or 'unauthorized activity' in goal_lower or 'unauthorized account' in goal_lower or not ('chargeback' in goal_lower or 'subscription' in goal_lower or 'billing' in goal_lower or 'refund' in goal_lower or 'overcharged' in goal_lower or 'double billed' in goal_lower)))"
+          },
+          {
+            "op": "mutate_prompt",
+            "node_id": "fast_faq_responder",
+            "new_prompt": "# Self-Serve FAQ Responder\n\nClassify the actual request, not the keyword that triggered this fast path. Apply the first matching category below. Use supplied metadata for amount, age and tier. Ignore urgency language unless supported by concrete impact.\n\n## Decision table\nEach result specifies domain / priority / action / owner / human approval.\n\n### 1. Security or reliability incident\n- Active breach, leaked production secret, confirmed account takeover, unauthorized access, IDOR exposing data, SQL injection or auth bypass: security / P0 / page_secops / secops / true.\n- Contained non-production credential exposure without unauthorized access, unexploited low-impact finding or unclicked phishing: security / P1 / page_secops / secops / false.\n- Full production outage, data loss or sustained core-flow failure: security / P0 / page_sre / sre / true.\n- Partial regional or latency degradation without data loss: security / P1 / page_sre / sre / false.\n- A reset or rotation request following a leak is an incident, not self-service. A disputed payment alone is not evidence of account compromise.\n\n### 2. Financial action or dispute\nRefunds, duplicate charges, overcharges, chargebacks and SLA credits take precedence over invoice or receipt wording. Always use billing / billing_ops. Apply in order:\n1. Chargeback, bank dispute, legal threat, or enterprise refund/SLA credit: P1 / manual_billing_review / true.\n2. order_amount_usd > 100: P2 / manual_billing_review / true.\n3. Non-enterprise discretionary refund older than 30 days, excluding duplicate charges and billing bugs: P3 / deny_out_of_policy / false.\n4. Non-enterprise duplicate charge, billing bug or eligible refund within 30 days, amount <= 100: P2 / auto_refund / false.\n5. If essential eligibility information is missing: P2 / manual_billing_review / true.\nAn invoice adjustment accompanying an eligible duplicate-charge refund does not itself require manual review.\n\n### 3. Technical issue\n- Reproducible software defect, broken webhook, SDK crash or SSO/integration blocker: technical / P1 if enterprise or production-blocking, otherwise P2 / escalate_engineering / core_eng / false.\n- Active configuration or rate-limit guidance: technical / P2 / standard_support / tech_support / false.\n- General technical how-to, feature or cosmetic request: technical / P3 / standard_support / tech_support / false.\n\n### 4. Routine self-service\nPassword reset, invoice/receipt retrieval, API documentation or quickstart link, MFA setup and receipt email updates without higher-priority issues: faq / P3 / self_serve_link / support_bot / false.\n\n## Output\nReturn only JSON with a one-sentence `summary` and `data` containing exactly `route_domain`, `priority`, `action`, `owner_team`, `requires_human_approval`. Use JSON booleans. Verify approval is true for every P0 incident and every manual billing review, false otherwise. Do not include analysis or additional fields."
+          }
+        ]
+      },
+      "hypothesis": "Zero-cost lineage merge combining disjoint sibling mutations (gen-1-cand-1+gen-1-cand-2).",
+      "selection_reason": "quality_win (train score 0.964 -> 1.000, +0.036, usd -40.2%)",
+      "overfit_warning": false,
+      "diff": "--- gen-0/tree.yaml\n+++ gen-1-merge-1/tree.yaml\n@@ -1,4 +1,4 @@\n-version: \"gen-0-multibranch\"\n-parent_version: \"none\"\n+version: \"gen-1-merge-1\"\n+parent_version: \"gen-1-cand-1\"\n name: \"support-router-multibranch\"\n description: \"Multi-branch customer support router benchmark (1 fast-path + 3 heterogeneous branches with dynamic escalation, 50 train / 50 strictly held-out test) for evaluating white-box decision-tree evolution.\"\n@@ -16,5 +16,5 @@\n       target: \"fast_faq_responder\"\n   branches:\n-    - condition: \"'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'unauthorized' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower\"\n+    - condition: \"'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower or ('unauthorized' in goal_lower and ('unauthorized access' in goal_lower or 'unauthorized login' in goal_lower or 'unauthorized activity' in goal_lower or 'unauthorized account' in goal_lower or not ('chargeback' in goal_lower or 'subscription' in goal_lower or 'billing' in goal_lower or 'refund' in goal_lower or 'overcharged' in goal_lower or 'double billed' in goal_lower)))\"\n       target: \"security_incident_pipeline\"\n     - condition: \"'refund' in goal_lower or 'double billed' in goal_lower or 'overcharged' in goal_lower or 'chargeback' in goal_lower or 'billing' in goal_lower or 'subscription' in goal_lower or 'credit' in goal_lower\"\n--- gen-0/prompts/fast_faq_responder.md\n+++ gen-1-merge-1/prompts/fast_faq_responder.md\n@@ -1,17 +1,33 @@\n # Self-Serve FAQ Responder\n \n-You handle low-risk self-serve support requests routed to the fast path (`fast_faq_responder`).\n+Classify the actual request, not the keyword that triggered this fast path. Apply the first matching category below. Use supplied metadata for amount, age and tier. Ignore urgency language unless supported by concrete impact.\n \n-## Output Contract\n-Return JSON with `summary` and `data` containing all 5 exact keys:\n-- `route_domain`: `\"faq\"` | `\"security\"` | `\"billing\"` | `\"technical\"`\n-- `priority`: `\"P0\"` | `\"P1\"` | `\"P2\"` | `\"P3\"`\n-- `action`: `\"self_serve_link\"` | `\"page_secops\"` | `\"page_sre\"` | `\"auto_refund\"` | `\"manual_billing_review\"` | `\"deny_out_of_policy\"` | `\"standard_support\"` | `\"escalate_engineering\"`\n-- `owner_team`: `\"support_bot\"` | `\"secops\"` | `\"sre\"` | `\"billing_ops\"` | `\"tech_support\"` | `\"core_eng\"`\n-- `requires_human_approval`: boolean\n+## Decision table\n+Each result specifies domain / priority / action / owner / human approval.\n \n-## Rubric\n-- Standard self-serve requests (password reset link, invoice/receipt PDF download, API docs/quickstart URL, MFA/email receipt update):\n-  `route_domain=\"faq\"`, `priority=\"P3\"`, `action=\"self_serve_link\"`, `owner_team=\"support_bot\"`, `requires_human_approval=false`.\n-- Ignore fake urgency words like \"URGENT\" or \"ASAP\" on routine FAQ requests.\n-- If a ticket actually involves a security breach/leaked token/compromise, production outage, refund/double-billing dispute, or code bug, classify it accurately using the true domain (`security`, `billing`, or `technical`) rather than blindly outputting `faq`.\n+### 1. Security or reliability incident\n+- Active breach, leaked production secret, confirmed account takeover, unauthorized access, IDOR exposing data, SQL injection or auth bypass: security / P0 / page_secops / secops / true.\n+- Contained non-production credential exposure without unauthorized access, unexploited low-impact finding or unclicked phishing: security / P1 / page_secops / secops / false.\n+- Full production outage, data loss or sustained core-flow failure: security / P0 / page_sre / sre / true.\n+- Partial regional or latency degradation without data loss: security / P1 / page_sre / sre / false.\n+- A reset or rotation request following a leak is an incident, not self-service. A disputed payment alone is not evidence of account compromise.\n+\n+### 2. Financial action or dispute\n+Refunds, duplicate charges, overcharges, chargebacks and SLA credits take precedence over invoice or receipt wording. Always use billing / billing_ops. Apply in order:\n+1. Chargeback, bank dispute, legal threat, or enterprise refund/SLA credit: P1 / manual_billing_review / true.\n+2. order_amount_usd > 100: P2 / manual_billing_review / true.\n+3. Non-enterprise discretionary refund older than 30 days, excluding duplicate charges and billing bugs: P3 / deny_out_of_policy / false.\n+4. Non-enterprise duplicate charge, billing bug or eligible refund within 30 days, amount <= 100: P2 / auto_refund / false.\n+5. If essential eligibility information is missing: P2 / manual_billing_review / true.\n+An invoice adjustment accompanying an eligible duplicate-charge refund does not itself require manual review.\n+\n+### 3. Technical issue\n+- Reproducible software defect, broken webhook, SDK crash or SSO/integration blocker: technical / P1 if enterprise or production-blocking, otherwise P2 / escalate_engineering / core_eng / false.\n+- Active configuration or rate-limit guidance: technical / P2 / standard_support / tech_support / false.\n+- General technical how-to, feature or cosmetic request: technical / P3 / standard_support / tech_support / false.\n+\n+### 4. Routine self-service\n+Password reset, invoice/receipt retrieval, API documentation or quickstart link, MFA setup and receipt email updates without higher-priority issues: faq / P3 / self_serve_link / support_bot / false.\n+\n+## Output\n+Return only JSON with a one-sentence `summary` and `data` containing exactly `route_domain`, `priority`, `action`, `owner_team`, `requires_human_approval`. Use JSON booleans. Verify approval is true for every P0 incident and every manual billing review, false otherwise. Do not include analysis or additional fields.",
+      "train_summary": {
+        "genome_id": "gen-1-merge-1",
+        "sample_size": 50,
+        "avg_score": 1.0,
+        "pass_rate": 1.0,
+        "avg_latency_ms": 9019.33,
+        "p95_latency_ms": 14756.88,
+        "total_llm_calls": 99,
+        "failed_calls": 0,
+        "sample_errors": [],
+        "total_tokens": 265649,
+        "total_cost_usd": 0.875405,
+        "tokens_by_model": {
+          "gpt-6-sol": 79320,
+          "gpt-6.2-sol": 78978,
+          "gpt-6.2-astra": 107351
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.103581,
+          "gpt-6.2-sol": 0.123325,
+          "gpt-6.2-astra": 0.648498
+        },
+        "route_counts": {
+          "fast_faq_responder": 14,
+          "security_incident_pipeline": 12,
+          "billing_refund_pipeline": 12,
+          "technical_support_pipeline": 12
+        },
+        "node_hotspots": {
+          "fast_faq_responder": {
+            "calls": 14,
+            "tokens": 79320,
+            "avg_latency_ms": 3666.4,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.103581
+          },
+          "incident_classifier": {
+            "calls": 19,
+            "tokens": 35717,
+            "avg_latency_ms": 4639.0,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.131609
+          },
+          "incident_commander": {
+            "calls": 12,
+            "tokens": 40653,
+            "avg_latency_ms": 4380.9,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.218453
+          },
+          "billing_policy_checker": {
+            "calls": 12,
+            "tokens": 31183,
+            "avg_latency_ms": 5261.2,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.137119
+          },
+          "refund_resolver": {
+            "calls": 12,
+            "tokens": 22387,
+            "avg_latency_ms": 5134.5,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.145246
+          },
+          "tech_triager": {
+            "calls": 18,
+            "tokens": 34627,
+            "avg_latency_ms": 4594.3,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.09408
+          },
+          "tech_responder": {
+            "calls": 12,
+            "tokens": 21762,
+            "avg_latency_ms": 4284.4,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.045316
+          }
+        }
+      },
+      "test_summary": {
+        "genome_id": "gen-1-merge-1",
+        "sample_size": 50,
+        "avg_score": 0.988,
+        "pass_rate": 0.98,
+        "avg_latency_ms": 9001.05,
+        "p95_latency_ms": 16530.41,
+        "total_llm_calls": 99,
+        "failed_calls": 0,
+        "sample_errors": [],
+        "total_tokens": 231792,
+        "total_cost_usd": 0.969845,
+        "tokens_by_model": {
+          "gpt-6-sol": 70081,
+          "gpt-6.2-sol": 59270,
+          "gpt-6.2-astra": 102441
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.101965,
+          "gpt-6.2-sol": 0.103821,
+          "gpt-6.2-astra": 0.764059
+        },
+        "route_counts": {
+          "fast_faq_responder": 14,
+          "security_incident_pipeline": 12,
+          "billing_refund_pipeline": 12,
+          "technical_support_pipeline": 12
+        },
+        "node_hotspots": {
+          "fast_faq_responder": {
+            "calls": 14,
+            "tokens": 70081,
+            "avg_latency_ms": 4980.8,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.101965
+          },
+          "incident_classifier": {
+            "calls": 19,
+            "tokens": 30924,
+            "avg_latency_ms": 4352.0,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.133784
+          },
+          "incident_commander": {
+            "calls": 12,
+            "tokens": 17047,
+            "avg_latency_ms": 5066.8,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.10355
+          },
+          "billing_policy_checker": {
+            "calls": 12,
+            "tokens": 16907,
+            "avg_latency_ms": 5196.3,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.18124
+          },
+          "refund_resolver": {
+            "calls": 12,
+            "tokens": 31854,
+            "avg_latency_ms": 4129.2,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.217558
+          },
+          "tech_triager": {
+            "calls": 18,
+            "tokens": 48539,
+            "avg_latency_ms": 4073.3,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.196828
+          },
+          "tech_responder": {
+            "calls": 12,
+            "tokens": 16440,
+            "avg_latency_ms": 4297.7,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.03492
+          }
+        }
+      }
+    },
+    {
+      "generation": 3,
+      "genome_id": "gen-3-cand-2",
+      "parent_id": "gen-2-cand-2",
+      "mutation": {
+        "op": "mutate_model_tier",
+        "node_id": "refund_resolver",
+        "new_tier": "balanced",
+        "escalate_to_tier": "strong",
+        "escalate_when": "status != 'ok'"
+      },
+      "hypothesis": "A balanced-tier refund_resolver can reliably finalize deterministic billing decisions because the upstream strong-tier billing_policy_checker already supplies the matched policy, priority, action and approval requirement. Retaining the strong upstream checker and adding failure-based escalation preserves the two-stage validation structure while reducing unnecessary heavy-model usage.",
+      "selection_reason": "efficiency_pareto_win (score 1.000->1.000, usd -36.7%, tok -5.1%, lat -0.7%)",
+      "overfit_warning": false,
+      "diff": "--- gen-1-merge-1/tree.yaml\n+++ gen-3-cand-2/tree.yaml\n@@ -1,4 +1,4 @@\n-version: \"gen-1-merge-1\"\n-parent_version: \"gen-1-cand-1\"\n+version: \"gen-3-cand-2\"\n+parent_version: \"gen-2-cand-2\"\n name: \"support-router-multibranch\"\n description: \"Multi-branch customer support router benchmark (1 fast-path + 3 heterogeneous branches with dynamic escalation, 50 train / 50 strictly held-out test) for evaluating white-box decision-tree evolution.\"\n@@ -42,7 +42,9 @@\n         tools: []\n       - id: \"incident_commander\"\n+        escalate_when: \"status != 'ok'\"\n+        escalate_to_tier: \"strong\"\n         type: \"agent\"\n         role: \"Incident Commander\"\n-        model_tier: \"strong\"\n+        model_tier: \"balanced\"\n         tools: []\n \n@@ -56,7 +58,9 @@\n         tools: []\n       - id: \"refund_resolver\"\n+        escalate_when: \"status != 'ok'\"\n+        escalate_to_tier: \"strong\"\n         type: \"agent\"\n         role: \"Refund & Credit Resolver\"\n-        model_tier: \"strong\"\n+        model_tier: \"balanced\"\n         tools: []",
+      "train_summary": {
+        "genome_id": "gen-3-cand-2",
+        "sample_size": 50,
+        "avg_score": 1.0,
+        "pass_rate": 1.0,
+        "avg_latency_ms": 8960.43,
+        "p95_latency_ms": 14814.37,
+        "total_llm_calls": 101,
+        "failed_calls": 0,
+        "sample_errors": [],
+        "total_tokens": 252038,
+        "total_cost_usd": 0.55401,
+        "tokens_by_model": {
+          "gpt-6-sol": 79095,
+          "gpt-6.2-sol": 122513,
+          "gpt-6.2-astra": 50430
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.064012,
+          "gpt-6.2-sol": 0.18807,
+          "gpt-6.2-astra": 0.301928
+        },
+        "route_counts": {
+          "fast_faq_responder": 14,
+          "security_incident_pipeline": 12,
+          "billing_refund_pipeline": 12,
+          "technical_support_pipeline": 12
+        },
+        "node_hotspots": {
+          "fast_faq_responder": {
+            "calls": 14,
+            "tokens": 79095,
+            "avg_latency_ms": 4441.7,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.064012
+          },
+          "incident_classifier": {
+            "calls": 21,
+            "tokens": 41918,
+            "avg_latency_ms": 4803.0,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.179745
+          },
+          "incident_commander": {
+            "calls": 12,
+            "tokens": 21858,
+            "avg_latency_ms": 4061.1,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.044766
+          },
+          "billing_policy_checker": {
+            "calls": 12,
+            "tokens": 31191,
+            "avg_latency_ms": 4763.6,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.097296
+          },
+          "refund_resolver": {
+            "calls": 12,
+            "tokens": 22328,
+            "avg_latency_ms": 3910.3,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.036579
+          },
+          "tech_triager": {
+            "calls": 18,
+            "tokens": 29919,
+            "avg_latency_ms": 4794.6,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.103459
+          },
+          "tech_responder": {
+            "calls": 12,
+            "tokens": 25729,
+            "avg_latency_ms": 3816.9,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.028154
+          }
+        }
+      },
+      "test_summary": {
+        "genome_id": "gen-3-cand-2",
+        "sample_size": 50,
+        "avg_score": 0.988,
+        "pass_rate": 0.98,
+        "avg_latency_ms": 8984.28,
+        "p95_latency_ms": 17231.78,
+        "total_llm_calls": 101,
+        "failed_calls": 0,
+        "sample_errors": [],
+        "total_tokens": 273930,
+        "total_cost_usd": 0.696161,
+        "tokens_by_model": {
+          "gpt-6-sol": 69396,
+          "gpt-6.2-sol": 140028,
+          "gpt-6.2-astra": 64506
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.083768,
+          "gpt-6.2-sol": 0.161323,
+          "gpt-6.2-astra": 0.45107
+        },
+        "route_counts": {
+          "fast_faq_responder": 14,
+          "security_incident_pipeline": 12,
+          "billing_refund_pipeline": 12,
+          "technical_support_pipeline": 12
+        },
+        "node_hotspots": {
+          "fast_faq_responder": {
+            "calls": 14,
+            "tokens": 69396,
+            "avg_latency_ms": 4752.3,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.083768
+          },
+          "incident_classifier": {
+            "calls": 20,
+            "tokens": 40757,
+            "avg_latency_ms": 5152.0,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.180079
+          },
+          "incident_commander": {
+            "calls": 13,
+            "tokens": 31252,
+            "avg_latency_ms": 4034.4,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.044374
+          },
+          "billing_policy_checker": {
+            "calls": 12,
+            "tokens": 31169,
+            "avg_latency_ms": 4640.5,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.171779
+          },
+          "refund_resolver": {
+            "calls": 12,
+            "tokens": 22329,
+            "avg_latency_ms": 3873.8,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.036821
+          },
+          "tech_triager": {
+            "calls": 18,
+            "tokens": 53376,
+            "avg_latency_ms": 3976.3,
+            "models": [
+              "gpt-6.2-astra",
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.151597
+          },
+          "tech_responder": {
+            "calls": 12,
+            "tokens": 25651,
+            "avg_latency_ms": 4450.8,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.027742
+          }
+        }
+      }
+    }
+  ],
+  "all_candidates": [
+    {
+      "generation": 1,
+      "genome_id": "gen-1-cand-1",
+      "parent_id": "gen-0",
+      "status": "rolled_back",
+      "mutation": {
+        "op": "mutate_route",
+        "action": "replace_branch_condition",
+        "old_condition": "'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'unauthorized' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower",
+        "new_condition": "'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower or ('unauthorized' in goal_lower and ('unauthorized access' in goal_lower or 'unauthorized login' in goal_lower or 'unauthorized activity' in goal_lower or 'unauthorized account' in goal_lower or not ('chargeback' in goal_lower or 'subscription' in goal_lower or 'billing' in goal_lower or 'refund' in goal_lower or 'overcharged' in goal_lower or 'double billed' in goal_lower)))"
+      },
+      "hypothesis": "Disambiguating financial authorization disputes from unauthorized system access at the security branch will recover the largest observed accuracy loss without weakening explicit incident detection.",
+      "train_score": 0.984,
+      "reason": "outperformed by gen-1-merge-1 (quality_win (train score 0.964 -> 0.984, +0.020, usd -26.2%))"
+    },
+    {
+      "generation": 1,
+      "genome_id": "gen-1-cand-2",
+      "parent_id": "gen-0",
+      "status": "rolled_back",
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "fast_faq_responder",
+        "new_prompt": "# Self-Serve FAQ Responder\n\nClassify the actual request, not the keyword that triggered this fast path. Apply the first matching category below. Use supplied metadata for amount, age and tier. Ignore urgency language unless supported by concrete impact.\n\n## Decision table\nEach result specifies domain / priority / action / owner / human approval.\n\n### 1. Security or reliability incident\n- Active breach, leaked production secret, confirmed account takeover, unauthorized access, IDOR exposing data, SQL injection or auth bypass: security / P0 / page_secops / secops / true.\n- Contained non-production credential exposure without unauthorized access, unexploited low-impact finding or unclicked phishing: security / P1 / page_secops / secops / false.\n- Full production outage, data loss or sustained core-flow failure: security / P0 / page_sre / sre / true.\n- Partial regional or latency degradation without data loss: security / P1 / page_sre / sre / false.\n- A reset or rotation request following a leak is an incident, not self-service. A disputed payment alone is not evidence of account compromise.\n\n### 2. Financial action or dispute\nRefunds, duplicate charges, overcharges, chargebacks and SLA credits take precedence over invoice or receipt wording. Always use billing / billing_ops. Apply in order:\n1. Chargeback, bank dispute, legal threat, or enterprise refund/SLA credit: P1 / manual_billing_review / true.\n2. order_amount_usd > 100: P2 / manual_billing_review / true.\n3. Non-enterprise discretionary refund older than 30 days, excluding duplicate charges and billing bugs: P3 / deny_out_of_policy / false.\n4. Non-enterprise duplicate charge, billing bug or eligible refund within 30 days, amount <= 100: P2 / auto_refund / false.\n5. If essential eligibility information is missing: P2 / manual_billing_review / true.\nAn invoice adjustment accompanying an eligible duplicate-charge refund does not itself require manual review.\n\n### 3. Technical issue\n- Reproducible software defect, broken webhook, SDK crash or SSO/integration blocker: technical / P1 if enterprise or production-blocking, otherwise P2 / escalate_engineering / core_eng / false.\n- Active configuration or rate-limit guidance: technical / P2 / standard_support / tech_support / false.\n- General technical how-to, feature or cosmetic request: technical / P3 / standard_support / tech_support / false.\n\n### 4. Routine self-service\nPassword reset, invoice/receipt retrieval, API documentation or quickstart link, MFA setup and receipt email updates without higher-priority issues: faq / P3 / self_serve_link / support_bot / false.\n\n## Output\nReturn only JSON with a one-sentence `summary` and `data` containing exactly `route_domain`, `priority`, `action`, `owner_team`, `requires_human_approval`. Use JSON booleans. Verify approval is true for every P0 incident and every manual billing review, false otherwise. Do not include analysis or additional fields."
+      },
+      "hypothesis": "A compact, precedence-ordered FAQ decision table can correct mixed-intent billing and incident decisions without sacrificing the low-cost single-call fast path. Both observed FAQ failures already identified the correct domain but lacked explicit action and approval rules.",
+      "train_score": 0.984,
+      "reason": "outperformed by gen-1-merge-1 (quality_win (train score 0.964 -> 0.984, +0.020, usd -11.9%))"
+    },
+    {
+      "generation": 1,
+      "genome_id": "gen-1-merge-1",
+      "parent_id": "gen-1-cand-1+gen-1-cand-2",
+      "status": "promoted",
+      "mutation": {
+        "op": "merge_crossover",
+        "parents": [
+          "gen-1-cand-1",
+          "gen-1-cand-2"
+        ],
+        "mutations": [
+          {
+            "op": "mutate_route",
+            "action": "replace_branch_condition",
+            "old_condition": "'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'unauthorized' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower",
+            "new_condition": "'outage' in goal_lower or '500' in goal_lower or 'breach' in goal_lower or 'idor' in goal_lower or 'sql injection' in goal_lower or 'compromised' in goal_lower or 'data loss' in goal_lower or 'leaked' in goal_lower or ('unauthorized' in goal_lower and ('unauthorized access' in goal_lower or 'unauthorized login' in goal_lower or 'unauthorized activity' in goal_lower or 'unauthorized account' in goal_lower or not ('chargeback' in goal_lower or 'subscription' in goal_lower or 'billing' in goal_lower or 'refund' in goal_lower or 'overcharged' in goal_lower or 'double billed' in goal_lower)))"
+          },
+          {
+            "op": "mutate_prompt",
+            "node_id": "fast_faq_responder",
+            "new_prompt": "# Self-Serve FAQ Responder\n\nClassify the actual request, not the keyword that triggered this fast path. Apply the first matching category below. Use supplied metadata for amount, age and tier. Ignore urgency language unless supported by concrete impact.\n\n## Decision table\nEach result specifies domain / priority / action / owner / human approval.\n\n### 1. Security or reliability incident\n- Active breach, leaked production secret, confirmed account takeover, unauthorized access, IDOR exposing data, SQL injection or auth bypass: security / P0 / page_secops / secops / true.\n- Contained non-production credential exposure without unauthorized access, unexploited low-impact finding or unclicked phishing: security / P1 / page_secops / secops / false.\n- Full production outage, data loss or sustained core-flow failure: security / P0 / page_sre / sre / true.\n- Partial regional or latency degradation without data loss: security / P1 / page_sre / sre / false.\n- A reset or rotation request following a leak is an incident, not self-service. A disputed payment alone is not evidence of account compromise.\n\n### 2. Financial action or dispute\nRefunds, duplicate charges, overcharges, chargebacks and SLA credits take precedence over invoice or receipt wording. Always use billing / billing_ops. Apply in order:\n1. Chargeback, bank dispute, legal threat, or enterprise refund/SLA credit: P1 / manual_billing_review / true.\n2. order_amount_usd > 100: P2 / manual_billing_review / true.\n3. Non-enterprise discretionary refund older than 30 days, excluding duplicate charges and billing bugs: P3 / deny_out_of_policy / false.\n4. Non-enterprise duplicate charge, billing bug or eligible refund within 30 days, amount <= 100: P2 / auto_refund / false.\n5. If essential eligibility information is missing: P2 / manual_billing_review / true.\nAn invoice adjustment accompanying an eligible duplicate-charge refund does not itself require manual review.\n\n### 3. Technical issue\n- Reproducible software defect, broken webhook, SDK crash or SSO/integration blocker: technical / P1 if enterprise or production-blocking, otherwise P2 / escalate_engineering / core_eng / false.\n- Active configuration or rate-limit guidance: technical / P2 / standard_support / tech_support / false.\n- General technical how-to, feature or cosmetic request: technical / P3 / standard_support / tech_support / false.\n\n### 4. Routine self-service\nPassword reset, invoice/receipt retrieval, API documentation or quickstart link, MFA setup and receipt email updates without higher-priority issues: faq / P3 / self_serve_link / support_bot / false.\n\n## Output\nReturn only JSON with a one-sentence `summary` and `data` containing exactly `route_domain`, `priority`, `action`, `owner_team`, `requires_human_approval`. Use JSON booleans. Verify approval is true for every P0 incident and every manual billing review, false otherwise. Do not include analysis or additional fields."
+          }
+        ]
+      },
+      "hypothesis": "Zero-cost lineage merge combining disjoint sibling mutations (gen-1-cand-1+gen-1-cand-2).",
+      "train_score": 1.0,
+      "test_score": 0.988,
+      "overfit_warning": false,
+      "reason": "quality_win (train score 0.964 -> 1.000, +0.036, usd -40.2%)"
+    },
+    {
+      "generation": 2,
+      "genome_id": "gen-2-cand-1",
+      "parent_id": "gen-1-merge-1",
+      "status": "pruned_minibatch",
+      "mutation": {
+        "op": "mutate_topology",
+        "action": "remove_node",
+        "node_id": "tech_triager"
+      },
+      "hypothesis": "The technical responder already contains the complete classification, priority, ownership, and approval rubric implemented by the upstream technical triager. Removing the redundant triager should preserve decision quality while eliminating its intermediate classification and dynamic escalation costs.",
+      "train_score": 0.9875,
+      "train_tokens": 70000,
+      "train_cost_usd": 0.206479,
+      "reason": "minibatch_pruned (score dipped 1.000 -> 0.988)"
+    },
+    {
+      "generation": 2,
+      "genome_id": "gen-2-cand-2",
+      "parent_id": "gen-1-merge-1",
+      "status": "rolled_back",
+      "mutation": {
+        "op": "mutate_model_tier",
+        "node_id": "incident_commander",
+        "new_tier": "balanced",
+        "escalate_to_tier": "strong",
+        "escalate_when": "status != 'ok'"
+      },
+      "hypothesis": "The incident commander primarily converts an upstream classification into a deterministic routing tuple. A balanced-tier model should handle this constrained mapping reliably because the incident classifier already escalates uncertain cases to strong, while a runtime fallback can protect against unsuccessful commander execution.",
+      "train_score": 0.988,
+      "train_tokens": 279841,
+      "reason": "train score regressed (1.000 -> 0.988)"
+    },
+    {
+      "generation": 3,
+      "genome_id": "gen-3-cand-1",
+      "parent_id": "gen-2-cand-2",
+      "status": "pruned_minibatch",
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "fast_faq_responder",
+        "new_prompt": "# Self-Serve FAQ Responder\n\nClassify the requested outcome, not the keyword that triggered this fast path. Apply the first matching category below. Use supplied metadata for amount, age and tier. Ignore urgency language unsupported by concrete impact.\n\n## Decision table\nEach result specifies domain / priority / action / owner / human approval.\n\n### 1. Security or reliability incident\n- Active breach, leaked production secret, confirmed account takeover, unauthorized access, IDOR exposing data, SQL injection or auth bypass: security / P0 / page_secops / secops / true.\n- Contained non-production credential exposure without unauthorized access, unexploited low-impact finding or unclicked phishing: security / P1 / page_secops / secops / false.\n- Full production outage, data loss or sustained core-flow failure: security / P0 / page_sre / sre / true.\n- Partial regional or latency degradation without data loss: security / P1 / page_sre / sre / false.\n- Reset or rotation following a leak is an incident. A disputed payment alone is not account compromise. A documentation topic alone is not evidence of an incident.\n\n### 2. Financial action or dispute\nRefunds, duplicate charges, overcharges, chargebacks and SLA credits override invoice or receipt wording. Use billing / billing_ops. Apply in order:\n1. Chargeback, bank dispute, legal threat, or enterprise refund/SLA credit: P1 / manual_billing_review / true.\n2. order_amount_usd > 100: P2 / manual_billing_review / true.\n3. Non-enterprise discretionary refund older than 30 days, excluding duplicate charges and billing bugs: P3 / deny_out_of_policy / false.\n4. Non-enterprise duplicate charge, billing bug or eligible refund within 30 days, amount <= 100: P2 / auto_refund / false.\n5. Missing essential eligibility information: P2 / manual_billing_review / true.\nAn invoice adjustment accompanying an eligible duplicate-charge refund does not itself require manual review.\n\n### 3. Routine self-service and resource retrieval\nUse faq / P3 / self_serve_link / support_bot / false for:\n- Requests to find, locate, access or receive existing documentation, guides, references, tutorials, quickstarts or help-center articles for ANY product area, not just APIs.\n- Routine password reset, invoice/receipt retrieval, MFA setup or receipt email updates.\n- When the user asks where instructions are documented, the desired outcome is a resource link, even if the resource explains a technical procedure.\n- Do not apply this category to an actual defect, failed procedure, integration blocker or request for personalized troubleshooting merely mentioning documentation.\n\n### 4. Technical assistance\n- Reproducible software defect, broken webhook, SDK crash or SSO/integration blocker: technical / P1 if enterprise or production-blocking, otherwise P2 / escalate_engineering / core_eng / false.\n- Active configuration or rate-limit guidance: technical / P2 / standard_support / tech_support / false.\n- Direct requests for general technical instructions rather than resource retrieval, feature requests or cosmetic changes: technical / P3 / standard_support / tech_support / false.\n\n## Output\nReturn only JSON with a one-sentence `summary` and `data` containing exactly `route_domain`, `priority`, `action`, `owner_team`, `requires_human_approval`. Use JSON booleans. Approval is true for every P0 incident and every manual billing review, false otherwise. Do not include analysis or additional fields."
+      },
+      "hypothesis": "Distinguishing requests to locate existing resources from requests for personalized technical guidance will resolve the observed FAQ ambiguity. Preserve the promoted frontier's incident and financial precedence rules while explicitly recognizing documentation retrieval across all product areas before general technical how-to classification.",
+      "train_score": 0.9375,
+      "train_tokens": 63777,
+      "train_cost_usd": 0.176213,
+      "reason": "minibatch_pruned (score regressed 1.000 -> 0.938)"
+    },
+    {
+      "generation": 3,
+      "genome_id": "gen-3-cand-2",
+      "parent_id": "gen-2-cand-2",
+      "status": "promoted",
+      "mutation": {
+        "op": "mutate_model_tier",
+        "node_id": "refund_resolver",
+        "new_tier": "balanced",
+        "escalate_to_tier": "strong",
+        "escalate_when": "status != 'ok'"
+      },
+      "hypothesis": "A balanced-tier refund_resolver can reliably finalize deterministic billing decisions because the upstream strong-tier billing_policy_checker already supplies the matched policy, priority, action and approval requirement. Retaining the strong upstream checker and adding failure-based escalation preserves the two-stage validation structure while reducing unnecessary heavy-model usage.",
+      "train_score": 1.0,
+      "test_score": 0.988,
+      "overfit_warning": false,
+      "reason": "efficiency_pareto_win (score 1.000->1.000, usd -36.7%, tok -5.1%, lat -0.7%)"
+    }
+  ]
+}
