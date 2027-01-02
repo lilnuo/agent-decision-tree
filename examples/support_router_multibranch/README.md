@@ -30,5 +30,5 @@ adt evolve-loop \
 
 | Mode | Result | Notes |
 | :--- | :---: | :--- |
-| `local` unit validation & mock loop | Verified via `tests/test_v010_p2_refactor_and_multibranch.py` | Dataset integrity, zero overlap, all 4 routes reachable, exact rubric checks |
-| `live_api` | **`N/A`** | Not yet executed against a public LLM API; never fabricate scores |
+| `local` unit validation & mock loop | Verified via `tests/test_v010_p2_refactor_and_multibranch.py` | Dataset integrity, `input_context` forwarding, zero overlap, all 4 routes reachable, exact rubric checks (`106/106` suite) |
+| `live_api` (`v0.10.0`, `gpt-6-sol`/`6.2-sol`/`6.2-astra`/`6.3-astra`) | Held-Out **`98.4%/94.0% → 98.8%/98.0%`**, heavy tokens **`-51.9%`**, cached USD **`$2.71173 → $1.25017` (`-53.9%`)**, latency `+12.6%`, `OVERFIT=False` | `14m38s`, `$9.36024` vs `$16.0` cap; `minibatch_pruned=2`, `merge=1/1`, `frontier_parent_switches=1`, `0/6` invalid proposals. Caveat: cached USD includes prompt-cache warmup variance (`billing_policy_checker` `$0.0093 → $0.0031/1k tok`). [Report](../../records/runs/evolve-support-router-multibranch-v010-live/EVOLUTION_REPORT.md) · [op-0028](../../records/operations/op-0028-v010-multibranch-live-api-run.md) |

@@ -74,7 +74,7 @@ flowchart TD
    - 不绑死任何业务场景——工单分流、SQL 生成、缺陷定位、文本抽取、代码审计都能接；
    - **4 类原子变异算子 + 运行时动态升档**：`mutate_prompt`（改节点 SOP）、`mutate_route`（改快筛/分支路由表达式）、`mutate_model_tier`（快/中/强分层 + 可选 `escalate_to_tier` / `escalate_when` 运行时智能升档）、`mutate_topology`（节点条件剪枝/删冗余节点）；
    - **`v0.9.0` 吸收 GEPA + OpenEvolve 核心机制**：逐节点 `node_traces` 精准归因、两阶段 Minibatch 级联快筛（`--minibatch-size`）、硬 USD 预算熔断（`--max-budget-usd`）、非支配帕累托前沿池，以及零 LLM 成本的血统感知模块化交叉合并（`merge_crossover`）；
-   - **`v0.10.0` 安全/计费/模块化升级**：拦截 AST 私有属性访问、自动注入升档 JSON 契约并透传首轮草稿、`--tier-prices` 支持缓存命中 3 元组计费、激活帕累托前沿反馈闭环（灵感注入 + 停滞切亲 + 旧 `mutator_override` 签名兼容）；将 `auto_evolve.py` 拆为 5 个职责模块 + 65 行兼容门面，收紧宽泛异常捕获，并新增 `50/50` 多分支基准 `examples/support_router_multibranch/`（`live_api` 待测标 `N/A`）；
+   - **`v0.10.0` 安全/计费/模块化升级**：拦截 AST 私有属性访问、自动注入升档 JSON 契约并透传首轮草稿、`--tier-prices` 支持缓存命中 3 元组计费、激活帕累托前沿反馈闭环（灵感注入 + 停滞切亲 + 旧 `mutator_override` 签名兼容）；将 `auto_evolve.py` 拆为 5 个职责模块 + 65 行兼容门面，收紧宽泛异常捕获，并新增 `50/50` 多分支基准 `examples/support_router_multibranch/`（已完成 `live_api` 首跑验证）；
    - **严格防过拟合与回滚记忆**：Mutator 只看 `train` 错题、节点耗时热点与 `experience_log.jsonl`，永远看不到 `test.jsonl`；每次进化强制检查 `OVERFIT_WARNING` 并生成标准 `diff` 谱系。
 2. **零外部依赖、纯 Python 3.10+ 标准库**：
    - 无需安装 LangChain / Ray / Docker，自带安全 AST 表达式求值（无 `eval`）、零依赖 YAML 加载器、多供应商 `GatewayRouter` 与原子会话落盘；代码仓库审计、MCP Server 与仓库记忆作为可选扩展按需使用。
@@ -167,8 +167,8 @@ my_task/
 | **强基线帕累托降本实测 (`examples/issue_triage_strong_baseline`)** | `live_api`（`30 train / 20 held-out`, `gpt-6-sol`/`6.2-sol` `$2/$10` + `6.2-astra`/`6.3-astra` `$8/$40` per 1M） | **`v0.8.0`**：盲测 **`95.0%/85.0% → 100.0%/100.0%`**，成本 **`$3.05100 → $2.14844` (`-29.6%`)**，tok **`-3.6%`**，延迟 `+4.8%`；**`v0.9.0`**（归因 + Merge + 动态升档）：**`gen-2-merge-1` 零成本双杀双亲**，`gen-3-cand-2` 剪枝 `classifier` 达成成本 **`$3.33006 → $1.89290` (`-43.2%`)**、tok **`-46.7%`**、延迟 **`-25.7%`**、盲测 `91.2%/70% → 92.5%/80%`（诚实短板：2/6 超 4.5k 字符、`pruned=0`、`$12.59` 微超 `$12.0` 上限） | [v0.8.0](records/runs/evolve-issue-triage-strong-live/EVOLUTION_REPORT.md) · [v0.9.0](records/runs/evolve-issue-triage-strong-v090-live/EVOLUTION_REPORT.md) · [对比](records/comparisons/v080-vs-v090-strong-baseline-ablation.md) |
 | **代码仓库工具增强 A/B 实测 (`examples/code_repo_audit`)** | `live_api` (`m2_real_e2e_v1`, `N = 10`) | **All-Strong**（`gpt-6.3-astra`）：F1 **`69.6%`** vs Fair 单轮 `48.9%`（10/10 胜，代价 Token `2.72x`）；**Tiered 混搭**：F1 **`61.6%`**（`+12.7pp`）、P50 **`34.9s`**（快单轮 **`32.9%`**）、重模型 Token **`91.4k`**（比单轮还少 **`13.3%`**） | [四方帕累托](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
 | **20 题不可变盲测集 (`e2e_blind_v1`)** | `local`（12 口语/否定对抗 + 8 未见异构仓） | 路由 **`50.0% -> 95.0%`**；整题通过率 **`65.0%`**（诚实暴露 7 题开放边界：局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile`） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) |
-| **多分支客服路由基准 (`examples/support_router_multibranch`)** | `50 train / 50 held-out`（`1` 快路径 + `3` 异构分支 + 动态升档） | `local` 数据/路由/规则与 Mock 进化环路已验（`105/105` 单测）；**`live_api`: `N/A`**（尚未跑真 API） | [README](examples/support_router_multibranch/README.md) · [op-0027](records/operations/op-0027-v010-p0p1-fixes-modular-refactor-and-multibranch.md) |
-| **CI 确定性回归门禁** | `local`（105 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
+| **多分支客服路由基准 (`examples/support_router_multibranch`)** | `live_api`（`50 train / 50 held-out`, `gpt-6-sol` + `6.2-sol` + `6.2-astra` + `6.3-astra`, 3 元组缓存定价） | **`v0.10.0`**（`14m38s`, `$9.36` vs `$16.0` 上限）：盲测 **`98.4%/94.0% → 98.8%/98.0%`**，重模型 Token **`-51.9%`**，含缓存 USD **`$2.71173 → $1.25017` (`-53.9%`)**，总 Token `-4.2%`，延迟 `+12.6%`，`OVERFIT=False`（`0/6` 失效、`pruned=2`、`merge=1/1`、`切亲=1`；口径提示：含缓存 USD 混入缓存预热波动） | [EVOLUTION_REPORT.md](records/runs/evolve-support-router-multibranch-v010-live/EVOLUTION_REPORT.md) · [op-0028](records/operations/op-0028-v010-multibranch-live-api-run.md) |
+| **CI 确定性回归门禁** | `local`（106 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
 
 ---
 
@@ -208,7 +208,7 @@ agent-decision-tree/
 ├── examples/
 │   ├── issue_triage/                  # 示例 #1：通用工单分流自进化任务（30 train / 20 held-out test）
 │   ├── issue_triage_strong_baseline/  # 示例 #2：反稻草人强基线帕累托降本自进化任务
-│   ├── support_router_multibranch/    # 示例 #3：多分支路由 + 动态升档基准（50 train / 50 held-out，live_api N/A）
+│   ├── support_router_multibranch/    # 示例 #3：多分支路由 + 动态升档基准（50 train / 50 held-out，已完成 live_api 首跑）
 │   └── code_repo_audit/               # 可选示例：工具增强型代码仓库审计与 MCP 接入
 ├── benchmarks/                # 5 套确定性回归门禁 + 20 题盲测集 + M2 真实 API 评测集
 ├── tests/                     # 全量零依赖单元测试
