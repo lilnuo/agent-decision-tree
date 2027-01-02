@@ -154,7 +154,7 @@ class RepoMemoryStore:
         try:
             tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(str(tmp), str(target))
-        except Exception:
+        except Exception:  # noqa: BLE001 - cleanup temp file before re-raising
             try:
                 tmp.unlink(missing_ok=True)
             except OSError:

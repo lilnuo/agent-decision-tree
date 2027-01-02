@@ -228,7 +228,7 @@ class BehaviorTreeEngine:
                             ctx["needs_design"] = bool(res.data["needs_design"])
                         _, target, node = self._route(ctx)
                         return "fallback_llm_router", target, node
-                except (asyncio.TimeoutError, Exception):
+                except (asyncio.TimeoutError, RuntimeError, ValueError, KeyError, TypeError, OSError):
                     pass
 
             _, target, node = self._route(ctx)
@@ -320,7 +320,7 @@ class BehaviorTreeEngine:
             return
         try:
             on_checkpoint(state)
-        except Exception:
+        except Exception:  # noqa: BLE001 - checkpoint callback must not break tree execution
             # Never mask primary execution error with checkpoint callback errors
             pass
 
