@@ -660,6 +660,14 @@ class BehaviorTreeEngine:
                 esc_cfg.pop("escalate_when", None)
                 t_esc = time.perf_counter()
                 state.blackboard["__in_flight_node__"] = node_id
+                state.blackboard["__escalation_draft__"] = {
+                    "from_tier": base_tier,
+                    "status": result.status,
+                    "confidence": conf_val,
+                    "error": result.error,
+                    "summary": (result.summary or "")[:240],
+                    "data": r_data,
+                }
                 try:
                     result = await asyncio.wait_for(
                         self.executor.execute(esc_cfg, ctx, tool_facts, state.blackboard),
@@ -675,6 +683,7 @@ class BehaviorTreeEngine:
                     )
                 finally:
                     state.blackboard.pop("__in_flight_node__", None)
+                    state.blackboard.pop("__escalation_draft__", None)
                 elapsed_ms = round((time.perf_counter() - t_esc) * 1000.0, 3)
                 state.total_llm_calls += result.llm_calls
                 self._accumulate_tokens(state, result.tokens_used)

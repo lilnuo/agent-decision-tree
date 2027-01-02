@@ -484,22 +484,25 @@ def load_evaluator_fn(evaluator_path: str | Path) -> Callable[[dict[str, Any], T
     return fn
 
 
-def parse_tier_prices(raw: str | dict[str, Any] | None) -> dict[str, tuple[float, float]]:
-    """Parse JSON/dict mapping tier or model name -> (input_per_1m_usd, output_per_1m_usd)."""
+def parse_tier_prices(raw: str | dict[str, Any] | None) -> dict[str, tuple[float, ...]]:
+    """Parse JSON/dict mapping tier or model name -> (input_per_1m, output_per_1m[, cached_read_per_1m])."""
     if raw is None:
         return {}
     data = json.loads(raw) if isinstance(raw, str) else raw
     if not isinstance(data, dict):
-        raise ValueError("tier_prices must be a JSON object mapping name -> [input_per_1m, output_per_1m]")
-    out: dict[str, tuple[float, float]] = {}
+        raise ValueError(
+            "tier_prices must be a JSON object mapping name -> [input_per_1m, output_per_1m[, cached_read_per_1m]]"
+        )
+    out: dict[str, tuple[float, ...]] = {}
     for key, val in data.items():
-        if not isinstance(val, (list, tuple)) or len(val) != 2:
-            raise ValueError(f"Invalid price tuple for {key!r}: expected [input_per_1m, output_per_1m]")
-        in_p = float(val[0])
-        out_p = float(val[1])
-        if in_p < 0 or out_p < 0:
-            raise ValueError(f"Prices must be non-negative for {key!r}: {(in_p, out_p)}")
-        out[str(key)] = (in_p, out_p)
+        if not isinstance(val, (list, tuple)) or len(val) not in (2, 3):
+            raise ValueError(
+                f"Invalid price tuple for {key!r}: expected [input_per_1m, output_per_1m] or 3-tuple with cached_read_per_1m"
+            )
+        nums = tuple(float(x) for x in val)
+        if any(x < 0 for x in nums):
+            raise ValueError(f"Prices must be non-negative for {key!r}: {nums}")
+        out[str(key)] = nums
     return out
 
 
@@ -533,16 +536,16 @@ def _extract_node_tiers(tree_yaml: str) -> dict[str, str]:
 def _compute_trace_cost_usd(
     trace: Any,
     *,
-    tier_prices: dict[str, tuple[float, float]] | None = None,
-    model_prices: dict[str, tuple[float, float]] | None = None,
+    tier_prices: dict[str, tuple[float, ...]] | None = None,
+    model_prices: dict[str, tuple[float, ...]] | None = None,
     node_tiers: dict[str, str] | None = None,
 ) -> float | None:
-    """Resolve USD cost for a single NodeTrace (GatewayRouter cost first, then price-map fallback)."""
+    """Resolve cache-aware USD cost for a single NodeTrace (GatewayRouter cost first, then price-map fallback)."""
     est = getattr(trace, "estimated_cost_usd", None)
     if est is not None:
         return float(est)
 
-    pair: tuple[float, float] | None = None
+    pair: tuple[float, ...] | None = None
     pid = getattr(trace, "provider_id", None)
     if model_prices and pid and str(pid) in model_prices:
         pair = model_prices[str(pid)]
@@ -558,11 +561,15 @@ def _compute_trace_cost_usd(
 
     if pair is None:
         return None
-    in_per_1m, out_per_1m = pair
+    in_per_1m, out_per_1m = pair[0], pair[1]
+    cached_per_1m = pair[2] if len(pair) >= 3 else in_per_1m
     prompt_tok = getattr(trace, "prompt_tokens", None)
     comp_tok = getattr(trace, "completion_tokens", None)
     if prompt_tok is not None or comp_tok is not None:
-        return ((int(prompt_tok or 0) * in_per_1m) + (int(comp_tok or 0) * out_per_1m)) / 1_000_000.0
+        p_tok = max(0, int(prompt_tok or 0))
+        c_tok = max(0, min(p_tok, int(getattr(trace, "cached_tokens", None) or 0)))
+        uncached_p = p_tok - c_tok
+        return (uncached_p * in_per_1m + c_tok * cached_per_1m + max(0, int(comp_tok or 0)) * out_per_1m) / 1_000_000.0
     total_tok = getattr(trace, "tokens_used", None)
     if total_tok is not None:
         return (int(total_tok) * ((in_per_1m + out_per_1m) / 2.0)) / 1_000_000.0
@@ -578,8 +585,8 @@ async def evaluate_genome_on_split(
     *,
     concurrency: int = 4,
     timeout_s: float = 90.0,
-    tier_prices: dict[str, tuple[float, float]] | None = None,
-    model_prices: dict[str, tuple[float, float]] | None = None,
+    tier_prices: dict[str, tuple[float, ...]] | None = None,
+    model_prices: dict[str, tuple[float, ...]] | None = None,
     precomputed_by_index: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate a TreeGenome on a dataset split with bounded concurrency and per-node cost/latency profiling."""
@@ -800,6 +807,7 @@ class LLMMutator:
         *,
         num_candidates: int = 2,
         heavy_model_name: str | None = None,
+        pareto_inspirations: list[dict[str, Any]] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """Return (proposals_list, mutator_tokens_used). Sees ONLY train split — NEVER held-out test!"""
         failed_tasks = sorted(
@@ -828,6 +836,7 @@ class LLMMutator:
             "- Once train score is strong (>= 0.85), ALSO propose cost/latency Pareto wins (e.g. downgrading a light node "
             "from strong -> fast/balanced with optional runtime `escalate_to_tier`, or pruning redundant nodes).\n"
             "- NEVER repeat a mutation that already rolled back in experience_history.\n"
+            "- When pareto_frontier_inspirations is present, borrow winning traits from non-dominated frontier peers (e.g., combining accuracy and cost ideas).\n"
             "- Return strict JSON object: "
             '{"diagnosis": "brief 2-sentence root cause", "proposals": [{"hypothesis": "...", "expected_effect": "...", "mutation": {...}}]}'
         )
@@ -863,6 +872,8 @@ class LLMMutator:
             ],
             "experience_history": experience_history[-12:],
         }
+        if pareto_inspirations:
+            user_payload["pareto_frontier_inspirations"] = pareto_inspirations
 
         messages = [
             {"role": "system", "content": system_prompt},
@@ -1368,7 +1379,7 @@ async def run_evolution_loop(
     mode: str = "live_api",
     providers_path: str | Path | None = None,
     gateway_strategy: str = "gated_effective_cost",
-    tier_prices: dict[str, tuple[float, float]] | None = None,
+    tier_prices: dict[str, tuple[float, ...]] | None = None,
     minibatch_size: int = 0,
     max_budget_usd: float | None = None,
     executor_factory_override: Callable[[Path], NodeExecutor] | None = None,
@@ -1489,7 +1500,23 @@ async def run_evolution_loop(
     pareto_frontier: list[dict[str, Any]] = update_pareto_frontier(
         [], _make_frontier_entry(champ_genome.genome_id, 0, champ_train, None)
     )
+    frontier_genomes: dict[str, tuple[TreeGenome, dict[str, Any]]] = {
+        champ_genome.genome_id: (champ_genome, champ_train)
+    }
+    stalled_gens = 0
+    frontier_parent_switches = 0
     exp_log_path = o_dir / "experience_log.jsonl"
+
+    def _sync_frontier(genome_obj: TreeGenome, train_ev: dict[str, Any], gen_num: int, mut_obj: dict[str, Any] | None) -> None:
+        nonlocal pareto_frontier
+        pareto_frontier = update_pareto_frontier(
+            pareto_frontier, _make_frontier_entry(genome_obj.genome_id, gen_num, train_ev, mut_obj)
+        )
+        frontier_genomes[genome_obj.genome_id] = (genome_obj, train_ev)
+        active_ids = {e["genome_id"] for e in pareto_frontier}
+        for gid in list(frontier_genomes.keys()):
+            if gid not in active_ids and gid != champ_genome.genome_id:
+                frontier_genomes.pop(gid, None)
 
     def _append_exp(entry: dict[str, Any]) -> None:
         experience_history.append(entry)
@@ -1530,15 +1557,39 @@ async def run_evolution_loop(
                     flush=True,
                 )
             break
+        active_parent_genome, active_parent_train = champ_genome, champ_train
+        if stalled_gens >= 1 and len(pareto_frontier) >= 2:
+            alt_ids = [
+                e["genome_id"]
+                for e in pareto_frontier
+                if e["genome_id"] != champ_genome.genome_id and e["genome_id"] in frontier_genomes
+            ]
+            if alt_ids:
+                chosen_id = alt_ids[(gen_idx - 1) % len(alt_ids)]
+                active_parent_genome, active_parent_train = frontier_genomes[chosen_id]
+                frontier_parent_switches += 1
+                if verbose:
+                    print(
+                        f"[evolve-loop] Gen {gen_idx}: stalled={stalled_gens}; switching active parent to frontier peer '{chosen_id}'.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+
+        inspirations = [e for e in pareto_frontier if e["genome_id"] != active_parent_genome.genome_id][:4]
         if verbose:
             print(f"[evolve-loop] Gen {gen_idx}/{generations}: asking LLM Mutator for {candidates_per_gen} mutations...", file=sys.stderr, flush=True)
 
+        propose_kwargs: dict[str, Any] = {
+            "num_candidates": candidates_per_gen,
+            "heavy_model_name": heavy_model,
+        }
+        if inspirations:
+            propose_kwargs["pareto_inspirations"] = inspirations
         proposals, mut_tok = await mutator.propose(
-            champ_genome,
-            champ_train,
+            active_parent_genome,
+            active_parent_train,
             experience_history,
-            num_candidates=candidates_per_gen,
-            heavy_model_name=heavy_model,
+            **propose_kwargs,
         )
         total_mutator_tokens += mut_tok
 
@@ -1571,7 +1622,7 @@ async def run_evolution_loop(
             hyp = str(prop.get("hypothesis", ""))
             try:
                 cand_genome = apply_genome_mutation(
-                    champ_genome,
+                    active_parent_genome,
                     mut_spec,
                     genome_id=cid,
                     generation=gen_idx,
@@ -1581,7 +1632,7 @@ async def run_evolution_loop(
                 ev_rec = {
                     "generation": gen_idx,
                     "genome_id": cid,
-                    "parent_id": champ_genome.genome_id,
+                    "parent_id": active_parent_genome.genome_id,
                     "status": "invalid",
                     "mutation": mut_spec,
                     "hypothesis": hyp,
@@ -1615,7 +1666,7 @@ async def run_evolution_loop(
                     ev_rec = {
                         "generation": gen_idx,
                         "genome_id": cid,
-                        "parent_id": champ_genome.genome_id,
+                        "parent_id": active_parent_genome.genome_id,
                         "status": "pruned_minibatch",
                         "mutation": mut_spec,
                         "hypothesis": hyp,
@@ -1655,9 +1706,7 @@ async def run_evolution_loop(
                     cumulative_cost_usd = round(cumulative_cost_usd + inc_usd, 6)
             else:
                 _add_cost(cand_train)
-            pareto_frontier = update_pareto_frontier(
-                pareto_frontier, _make_frontier_entry(cid, gen_idx, cand_train, mut_spec)
-            )
+            _sync_frontier(cand_genome, cand_train, gen_idx, mut_spec)
             accepted, sel_reason, priority = pareto_compare(champ_train, cand_train, heavy_model=heavy_model)
             if verbose:
                 print(
@@ -1667,7 +1716,7 @@ async def run_evolution_loop(
                     file=sys.stderr,
                     flush=True,
                 )
-            if float(cand_train["avg_score"]) >= float(champ_train["avg_score"]) - 0.01:
+            if float(cand_train["avg_score"]) >= float(active_parent_train["avg_score"]) - 0.01:
                 full_train_siblings.append((cand_genome, cand_train, prop))
             if accepted:
                 winning_candidates.append((priority, cand_genome, cand_train, prop, sel_reason))
@@ -1675,7 +1724,7 @@ async def run_evolution_loop(
                 ev_rec = {
                     "generation": gen_idx,
                     "genome_id": cid,
-                    "parent_id": champ_genome.genome_id,
+                    "parent_id": active_parent_genome.genome_id,
                     "status": "rolled_back",
                     "mutation": mut_spec,
                     "hypothesis": hyp,
@@ -1698,7 +1747,7 @@ async def run_evolution_loop(
                     cand_a = full_train_siblings[i][0]
                     cand_b = full_train_siblings[j][0]
                     merged_genome = try_lineage_merge(
-                        champ_genome,
+                        active_parent_genome,
                         cand_a,
                         cand_b,
                         genome_id=merge_id,
@@ -1726,9 +1775,7 @@ async def run_evolution_loop(
                     tier_prices=tier_prices,
                 )
                 _add_cost(m_train)
-                pareto_frontier = update_pareto_frontier(
-                    pareto_frontier, _make_frontier_entry(merge_id, gen_idx, m_train, merged_genome.mutation_applied)
-                )
+                _sync_frontier(merged_genome, m_train, gen_idx, merged_genome.mutation_applied)
                 m_acc, m_reason, m_prio = pareto_compare(champ_train, m_train, heavy_model=heavy_model)
                 if verbose:
                     print(
@@ -1810,6 +1857,7 @@ async def run_evolution_loop(
             champ_genome = best_genome
             champ_train = best_train
             champ_test = best_test
+            stalled_gens = 0
             last_train_cost = float(champ_train.get("total_cost_usd") or last_train_cost)
             last_test_cost = float(champ_test.get("total_cost_usd") or last_test_cost)
             champ_genome.materialize(o_dir / "champion")
@@ -1836,6 +1884,8 @@ async def run_evolution_loop(
                     file=sys.stderr,
                     flush=True,
                 )
+        else:
+            stalled_gens += 1
 
     lineage = {
         "task_name": t_dir.name,
@@ -1855,6 +1905,7 @@ async def run_evolution_loop(
         "minibatch_pruned_count": minibatch_pruned_count,
         "merges_attempted": merges_attempted,
         "merges_promoted": merges_promoted,
+        "frontier_parent_switches": frontier_parent_switches,
         "cumulative_cost_usd": round(cumulative_cost_usd, 6),
         "budget_exhausted": budget_exhausted,
         "pareto_frontier": pareto_frontier,
