@@ -16,12 +16,14 @@
 
 在通用示例 [`examples/issue_triage/`](examples/issue_triage/)（`30 train` + `20 strictly held-out test`，Mutator **永远看不到 `test.jsonl`**）上，使用真实公网 API（`fast=gpt-6-sol` / `balanced=gpt-6.2-sol` / `strong=gpt-6.2-astra` / `mutator=gpt-6.3-astra`）一条命令跑完 3 代（总耗时 **7 分 51 秒**）：
 
-| 代数 | Genome ID | Train 得分 | **Held-Out 盲测得分 / 全对率** | 盲测平均延迟 | 重模型 Token | 树自主发现的变异 | 过拟合检查 |
-| :---: | :--- | :---: | :---: | :---: | :---: | :--- | :---: |
-| **Gen 0** | `gen-0` | `37.5%` | **`35.0%` / `0.0%`** | `8,907 ms` | `23,190` | 原始粗糙基线树（带错误 `urgent` 快路径） | OK |
-| **Gen 1** | `gen-1-cand-2` | `51.7%` | **`51.2%` / `15.0%`** | `7,837 ms` | `23,391` | `mutate_prompt`（重写 `fast_urgent` 识别伪紧急需求） | OK |
-| **Gen 2** | `gen-2-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | `6,647 ms` | `31,810` | `mutate_prompt`（从上代回滚经验自学会安全/账单/严重度规则） | OK |
-| **Gen 3** | `gen-3-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | **`6,152 ms` (`-30.9%`)** | **`19,574` (`-38.5%`)** | `mutate_model_tier`（自主把 `classifier` 从 `strong` 降级为 `fast`） | OK |
+| 代数 | Genome ID | Train 得分 | **Held-Out 盲测得分 / 全对率** | 盲测平均延迟 | 总 Token (Train+Test) | 重模型 Token | 树自主发现的变异 | 过拟合检查 |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :---: |
+| **Gen 0** | `gen-0` | `37.5%` | **`35.0%` / `0.0%`** | `8,907 ms` | `34,284` | `23,190` | 原始粗糙基线树（带错误 `urgent` 快路径） | OK |
+| **Gen 1** | `gen-1-cand-2` | `51.7%` | **`51.2%` / `15.0%`** | `7,837 ms` | `32,689` | `23,391` | `mutate_prompt`（重写 `fast_urgent` 识别伪紧急需求） | OK |
+| **Gen 2** | `gen-2-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | `6,647 ms` | `45,262` | `31,810` | `mutate_prompt`（从上代回滚经验自学会安全/账单/严重度规则） | OK |
+| **Gen 3\*** | `gen-3-cand-2` | `96.7%` | **`95.0%` / `90.0%`** | **`6,152 ms` (`-30.9%`)** | `114,004`\* | **`19,574` (`-38.5%`)** | `mutate_model_tier`（自主把 `classifier` 从 `strong` 降级为 `fast`） | OK |
+
+> **\*诚实审计注记（Gen 3 总 Token 异常）**：在那次尚未加护栏的 `v0.7.0` 实跑中，`gen-3-cand-2` 虽然把重模型 Token 压低了 `-38.5%`、延迟降了 `-30.9%`，**但总 Token 从 `45,262` 暴涨到 `114,004`（Train 侧 `+205.4%`）**——原因是降级后的快模型 `gpt-6-sol` 单节点吐出了 `76,442` Token。依据留底铁律，历史原始 JSON 保持不动；**`v0.8.0` 已堵死该漏洞**：把 `GatewayRouter` 与真实美元成本（`--providers` / `--tier-prices`）及总 Token 防爆上限（带定价 `tok_ratio <= 1.50`、无定价 `<= 1.15`）直接接进 `pareto_compare`。未重跑真 API 前，不虚报任何新实测数据。
 
 完整真实谱系图、逐代 Unified Diff 与原始 JSON 见：[`records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md`](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md)
 
@@ -62,8 +64,8 @@ flowchart TD
    - **严格防过拟合与回滚记忆**：Mutator 只看 `train` 错题、节点耗时热点与 `experience_log.jsonl`，永远看不到 `test.jsonl`；每次进化强制检查 `OVERFIT_WARNING` 并生成标准 `diff` 谱系。
 2. **零外部依赖、纯 Python 3.10+ 标准库**：
    - 无需安装 LangChain / Ray / Docker，自带安全 AST 表达式求值（无 `eval`）、零依赖 YAML 加载器、多供应商 `GatewayRouter` 与原子会话落盘。
-3. **开箱即用的工具扩展、PR 审查守门员与 MCP Server**：
-   - 附带工具增强型代码仓库审计示例（[`examples/code_repo_audit/`](examples/code_repo_audit/)）、一键接入 GitHub Actions 的 PR 自动审查模板（[`examples/adt-pr-review.yml`](examples/adt-pr-review.yml)，支持 `--fail-on-secrets` 密钥泄露拦截与幂等更新单条 PR 评论）、仓库级持久记忆 `adt memory` 与标准 MCP stdio 服务端（`adt serve-mcp`）。
+3. **零外部依赖、纯 Python 3.10+ 标准库**：
+   - 无需安装 LangChain / Ray / Docker，自带安全 AST 表达式求值（无 `eval`）、零依赖 YAML 加载器、多供应商 `GatewayRouter` 与原子会话落盘；代码仓库审计、MCP Server 与仓库记忆作为可选扩展按需使用。
 
 ---
 
@@ -83,6 +85,18 @@ pip install -e .
 export ADT_API_KEY="sk-your-key"
 export ADT_BASE_URL="https://api.openai.com/v1"   # 或任意 OpenAI 兼容网关
 
+# 方式 A：接入多供应商 GatewayRouter（providers.yaml）并按真实美元成本做帕累托择优
+adt evolve-loop \
+  --task-dir examples/issue_triage \
+  --out-dir archive/my_evolve_run \
+  --generations 3 \
+  --candidates-per-gen 2 \
+  --providers config/providers.yaml \
+  --model-fast gpt-4o-mini \
+  --model-balanced gpt-4o-mini \
+  --model-strong gpt-4o
+
+# 方式 B：单端点模式下通过 --tier-prices 显式传入每百万 Token 美元单价（[input_usd, output_usd]）
 adt evolve-loop \
   --task-dir examples/issue_triage \
   --out-dir archive/my_evolve_run \
@@ -90,12 +104,13 @@ adt evolve-loop \
   --candidates-per-gen 2 \
   --model-fast gpt-4o-mini \
   --model-balanced gpt-4o-mini \
-  --model-strong gpt-4o
+  --model-strong gpt-4o \
+  --tier-prices '{"fast":[0.15,0.60],"balanced":[0.15,0.60],"strong":[2.50,10.00]}'
 ```
 
 ### 3. 反稻草人强基线实测（`examples/issue_triage_strong_baseline`）
 
-如果工程师已经手写好了高质量 3 阶段强模型基线树，`adt evolve-loop` 还能否通过 `mutate_model_tier` 与 `mutate_topology` 在不掉精度的前提下自动压低重模型 Token 和延迟？直接跑：
+如果工程师已经手写好了高质量 3 阶段强模型基线树，`adt evolve-loop` 还能否通过 `mutate_model_tier` 与 `mutate_topology` 在不掉精度的前提下自动压低真实美元成本与延迟？直接跑：
 
 ```bash
 adt evolve-loop \
@@ -103,6 +118,7 @@ adt evolve-loop \
   --out-dir records/runs/evolve-issue-triage-strong-live \
   --generations 3 \
   --candidates-per-gen 2 \
+  --providers config/providers.yaml \
   --model-fast gpt-4o-mini \
   --model-balanced gpt-4o-mini \
   --model-strong gpt-4o
@@ -133,15 +149,17 @@ my_task/
 
 | 验证维度 | 口径 / 模型 | 实测结果 | 溯源记录 |
 | :--- | :--- | :--- | :--- |
-| **自进化决策树实测 (`examples/issue_triage`)** | `live_api` (`30 train / 20 held-out`, `gpt-6-sol` + `6.2-astra` + `6.3-astra`) | 零人工干预 `Gen 0 → Gen 3`：盲测得分 **`35.0% -> 95.0%`**（全对率 **`0% -> 90%`**），延迟 **`-30.9%`**，重模型 Token **`-38.5%`**，`OVERFIT=False` | [EVOLUTION_REPORT.md](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md) · [op-0021](records/operations/op-0021-v070-self-evolving-tree-engine.md) |
+| **自进化决策树实测 (`examples/issue_triage`)** | `live_api` (`30 train / 20 held-out`, `gpt-6-sol` + `6.2-astra` + `6.3-astra`) | `v0.7.0` 护栏前实测 `Gen 0 → Gen 3`：盲测得分 **`35.0% -> 95.0%`**（全对率 **`0% -> 90%`**），延迟 **`-30.9%`**，重模型 Token **`-38.5%`**，`OVERFIT=False`（注：Gen 3 总 Token 曾暴涨 `45,262 -> 114,004` / Train `+205.4%`，`v0.8.0` 已接入 USD 帕累托与 Token 防爆上限修复） | [EVOLUTION_REPORT.md](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md) · [op-0021](records/operations/op-0021-v070-self-evolving-tree-engine.md) · [op-0022](records/operations/op-0022-v080-refocus-cost-pareto-and-cleanup.md) |
 | **强基线帕累托降本实测 (`examples/issue_triage_strong_baseline`)** | `live_api`（手写 3 阶段全 `strong` 强基线） | 已就绪（待填 `ADT_API_KEY` 跑实测，严禁预填结果） | [README](examples/issue_triage_strong_baseline/README.md) |
 | **代码仓库工具增强 A/B 实测 (`examples/code_repo_audit`)** | `live_api` (`m2_real_e2e_v1`, `N = 10`) | **All-Strong**（`gpt-6.3-astra`）：F1 **`69.6%`** vs Fair 单轮 `48.9%`（10/10 胜，代价 Token `2.72x`）；**Tiered 混搭**：F1 **`61.6%`**（`+12.7pp`）、P50 **`34.9s`**（快单轮 **`32.9%`**）、重模型 Token **`91.4k`**（比单轮还少 **`13.3%`**） | [四方帕累托](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
 | **20 题不可变盲测集 (`e2e_blind_v1`)** | `local`（12 口语/否定对抗 + 8 未见异构仓） | 路由 **`50.0% -> 95.0%`**；整题通过率 **`65.0%`**（诚实暴露 7 题开放边界：局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile`） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) |
-| **CI 确定性回归门禁** | `local`（88+ 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
+| **CI 确定性回归门禁** | `local`（83 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
 
 ---
 
-## 进阶用法（MCP Server / 自动审 PR / 多供应商网关 / 持久化记忆）
+## 可选扩展（代码仓库审计 / MCP Server / 持久化记忆）
+
+`v0.8.0` 起已聚焦主线：**白盒自进化决策树引擎（`adt evolve-loop`）+ 多供应商 `GatewayRouter`**。旧版重复的 `reflect`/`evolve` 壳以及与决策树无关的 PR 审查脚本已在 `v0.8.0` 移除。其余工具保留为可选扩展：
 
 ```bash
 # 运行全部单元测试
@@ -152,9 +170,6 @@ adt init --dir /path/to/your-repo
 
 # 启动零依赖 MCP stdio 服务端（接入 Cursor / Claude Code / Antigravity）
 adt serve-mcp --default-repo /path/to/your-repo
-
-# 本地预览 PR 自动审查报告（含密钥泄露拦截与 .adt/memory/ 历史红线召回）
-adt review-pr --base main --head HEAD --fail-on-secrets
 
 # 运行代码仓库分析示例（本地确定性 / 宿主接力 / 多供应商 API 网关）
 adt run --goal "分析核心入口与模块边界" --repo . --executor local
@@ -168,19 +183,17 @@ adt run --goal "定位登录模块空指针原因" --repo . --executor api --pro
 ```text
 agent-decision-tree/
 ├── src/adt/
-│   ├── evolution/             # ★ 核心：自进化引擎 (auto_evolve.py)、Reflector、Evolver、Comparator、ExperienceLog
+│   ├── evolution/             # ★ 核心：自进化引擎 (auto_evolve.py)、Benchmark、Comparator、ExperienceLog
+│   ├── gateway/               # ★ 多供应商硬门槛路由、缓存有效美元定价、滑动窗口 P90/质量熔断
 │   ├── engine/                # 声明式行为树引擎、黑板状态、Gatekeeper、ArtifactManager、原子会话与 RepoMemory
-│   ├── executors/             # OpenAI 兼容执行器（含按 tier 裁剪与黑板透传）、HostBridge、LocalDeterministic
-│   ├── gateway/               # 多供应商硬门槛路由、缓存有效价、滑动窗口 P90/质量熔断
-│   ├── mcp/                   # 零依赖 MCP JSON-RPC 2.0 stdio 服务端 (`adt serve-mcp`)
-│   ├── pr_review.py           # GitHub PR 自动审查入口 (`adt review-pr`)
-│   ├── tools/                 # 可选代码仓库工具（路径越界拦截、密钥脱敏、git diff 与白名单单测）
+│   ├── executors/             # OpenAI 兼容执行器（接网关 + 按 tier 裁剪与黑板透传）、HostBridge、LocalDeterministic
+│   ├── mcp/                   # 可选：零依赖 MCP JSON-RPC 2.0 stdio 服务端 (`adt serve-mcp`)
+│   ├── tools/                 # 可选：代码仓库工具（路径越界拦截、密钥脱敏、git diff 与白名单单测）
 │   └── utils/                 # 安全 AST 条件求值、零依赖 YAML 加载器与 Prompt 加载
 ├── examples/
-│   ├── issue_triage/                  # ★ 示例 #1：通用工单分流自进化任务（30 train / 20 held-out test）
-│   ├── issue_triage_strong_baseline/  # ★ 示例 #2：反稻草人强基线帕累托降本自进化任务
-│   ├── code_repo_audit/               # 示例 #3：工具增强型代码仓库审计与 MCP 接入
-│   └── adt-pr-review.yml              # 开箱即用 GitHub Actions PR 自动审查模板
+│   ├── issue_triage/                  # 示例 #1：通用工单分流自进化任务（30 train / 20 held-out test）
+│   ├── issue_triage_strong_baseline/  # 示例 #2：反稻草人强基线帕累托降本自进化任务
+│   └── code_repo_audit/               # 可选示例：工具增强型代码仓库审计与 MCP 接入
 ├── benchmarks/                # 5 套确定性回归门禁 + 20 题盲测集 + M2 真实 API 评测集
 ├── tests/                     # 全量零依赖单元测试
 └── records/                   # 操作总台账 LEDGER、失败样例库 failures/、真实进化报告与原始 JSON

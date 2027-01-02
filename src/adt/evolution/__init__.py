@@ -1,17 +1,24 @@
-"""Offline benchmark runner, no-fabrication comparator, Reflector, Experience Log, and Evolver."""
+"""Self-evolving decision-tree engine, immutable benchmarks, no-fabrication comparator, and Experience Log."""
 
+from adt.evolution.auto_evolve import (
+    TreeGenome,
+    apply_genome_mutation,
+    pareto_compare,
+    parse_tier_prices,
+    render_evolution_report,
+    run_evolution_loop,
+    validate_genome,
+)
 from adt.evolution.experience import ExperienceEntry, ExperienceLog
-from adt.evolution.evolver import EvolutionResult, apply_single_layer_mutation, run_evolution_cycle
-from adt.evolution.reflector import DirectionOption, Finding, ReflectionReport, reflect_on_run
 
 __all__ = [
-    "DirectionOption",
-    "EvolutionResult",
     "ExperienceEntry",
     "ExperienceLog",
-    "Finding",
-    "ReflectionReport",
-    "apply_single_layer_mutation",
-    "reflect_on_run",
-    "run_evolution_cycle",
+    "TreeGenome",
+    "apply_genome_mutation",
+    "pareto_compare",
+    "parse_tier_prices",
+    "render_evolution_report",
+    "run_evolution_loop",
+    "validate_genome",
 ]

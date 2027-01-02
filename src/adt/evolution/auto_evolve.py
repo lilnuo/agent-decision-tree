@@ -1,4 +1,4 @@
-"""Autonomous LLM-Driven Self-Evolving Decision Tree Engine (v0.7.0).
+"""Autonomous LLM-Driven Self-Evolving Decision Tree Engine (v0.8.0).
 
 Zero external dependencies (Python 3.10+ stdlib only).
 
@@ -40,6 +40,7 @@ from adt.engine.state import TaskState
 from adt.engine.tree_engine import BehaviorTreeEngine, infer_signals
 from adt.executors.base import NodeExecutor
 from adt.executors.openai_compat import OpenAICompatExecutor, _extract_usage, parse_llm_json
+from adt.gateway.router import GatewayRouter
 from adt.utils.expr import eval_condition
 from adt.utils.yaml_loader import load_yaml_text
 
@@ -456,6 +457,90 @@ def load_evaluator_fn(evaluator_path: str | Path) -> Callable[[dict[str, Any], T
     return fn
 
 
+def parse_tier_prices(raw: str | dict[str, Any] | None) -> dict[str, tuple[float, float]]:
+    """Parse JSON/dict mapping tier or model name -> (input_per_1m_usd, output_per_1m_usd)."""
+    if raw is None:
+        return {}
+    data = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(data, dict):
+        raise ValueError("tier_prices must be a JSON object mapping name -> [input_per_1m, output_per_1m]")
+    out: dict[str, tuple[float, float]] = {}
+    for key, val in data.items():
+        if not isinstance(val, (list, tuple)) or len(val) != 2:
+            raise ValueError(f"Invalid price tuple for {key!r}: expected [input_per_1m, output_per_1m]")
+        in_p = float(val[0])
+        out_p = float(val[1])
+        if in_p < 0 or out_p < 0:
+            raise ValueError(f"Prices must be non-negative for {key!r}: {(in_p, out_p)}")
+        out[str(key)] = (in_p, out_p)
+    return out
+
+
+def _extract_node_tiers(tree_yaml: str) -> dict[str, str]:
+    """Map every agent node ID in tree.yaml to its declared model_tier (default: 'strong')."""
+    tiers: dict[str, str] = {}
+    try:
+        cfg = load_yaml_text(tree_yaml)
+    except Exception:
+        return tiers
+    if not isinstance(cfg, dict):
+        return tiers
+
+    def _walk(node: Any, fallback_id: str | None = None) -> None:
+        if not isinstance(node, dict):
+            return
+        nid = str(node.get("id") or fallback_id or "").strip()
+        ntype = str(node.get("type", "agent"))
+        if ntype == "agent" and nid:
+            tiers[nid] = str(node.get("model_tier") or "strong")
+        for ch in node.get("children") or []:
+            _walk(ch)
+
+    for k, node in (cfg.get("fast_paths") or {}).items():
+        _walk(node, fallback_id=str(k))
+    for k, node in (cfg.get("branches") or {}).items():
+        _walk(node, fallback_id=str(k))
+    return tiers
+
+
+def _compute_trace_cost_usd(
+    trace: Any,
+    *,
+    tier_prices: dict[str, tuple[float, float]] | None = None,
+    model_prices: dict[str, tuple[float, float]] | None = None,
+    node_tiers: dict[str, str] | None = None,
+) -> float | None:
+    """Resolve USD cost for a single NodeTrace (GatewayRouter cost first, then price-map fallback)."""
+    est = getattr(trace, "estimated_cost_usd", None)
+    if est is not None:
+        return float(est)
+
+    pair: tuple[float, float] | None = None
+    pid = getattr(trace, "provider_id", None)
+    if model_prices and pid and str(pid) in model_prices:
+        pair = model_prices[str(pid)]
+    elif tier_prices:
+        # Also allow callers to pass model IDs inside tier_prices map
+        if pid and str(pid) in tier_prices:
+            pair = tier_prices[str(pid)]
+        elif node_tiers:
+            tier = node_tiers.get(str(getattr(trace, "node_id", "")), "strong")
+            if tier in tier_prices:
+                pair = tier_prices[tier]
+
+    if pair is None:
+        return None
+    in_per_1m, out_per_1m = pair
+    prompt_tok = getattr(trace, "prompt_tokens", None)
+    comp_tok = getattr(trace, "completion_tokens", None)
+    if prompt_tok is not None or comp_tok is not None:
+        return ((int(prompt_tok or 0) * in_per_1m) + (int(comp_tok or 0) * out_per_1m)) / 1_000_000.0
+    total_tok = getattr(trace, "tokens_used", None)
+    if total_tok is not None:
+        return (int(total_tok) * ((in_per_1m + out_per_1m) / 2.0)) / 1_000_000.0
+    return None
+
+
 async def evaluate_genome_on_split(
     genome: TreeGenome,
     tasks: list[dict[str, Any]],
@@ -465,11 +550,14 @@ async def evaluate_genome_on_split(
     *,
     concurrency: int = 4,
     timeout_s: float = 90.0,
+    tier_prices: dict[str, tuple[float, float]] | None = None,
+    model_prices: dict[str, tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate a TreeGenome on a dataset split with bounded concurrency and per-node cost/latency profiling."""
     mat_dir = genome.materialize(snapshot_dir)
     tree_path = mat_dir / "tree.yaml"
     prompts_dir = mat_dir / "prompts"
+    node_tiers = _extract_node_tiers(genome.tree_yaml)
 
     sem = asyncio.Semaphore(max(1, concurrency))
 
@@ -489,8 +577,18 @@ async def evaluate_genome_on_split(
 
             node_stats: list[dict[str, Any]] = []
             tokens_by_model: dict[str, int] = {}
+            cost_by_model: dict[str, float] = {}
+            task_cost_usd = 0.0
+            has_cost = False
             for tr in state.traces:
                 if tr.node_type == "agent" and tr.status != "skipped":
+                    tr_cost = _compute_trace_cost_usd(
+                        tr,
+                        tier_prices=tier_prices,
+                        model_prices=model_prices,
+                        node_tiers=node_tiers,
+                    )
+                    mid = str(tr.provider_id or "unknown")
                     node_stats.append(
                         {
                             "node_id": tr.node_id,
@@ -498,11 +596,15 @@ async def evaluate_genome_on_split(
                             "latency_ms": tr.latency_ms,
                             "tokens": tr.tokens_used or 0,
                             "provider_id": tr.provider_id,
+                            "cost_usd": round(tr_cost, 8) if tr_cost is not None else None,
                         }
                     )
                     if tr.tokens_used:
-                        mid = str(tr.provider_id or "unknown")
                         tokens_by_model[mid] = tokens_by_model.get(mid, 0) + int(tr.tokens_used)
+                    if tr_cost is not None:
+                        has_cost = True
+                        task_cost_usd += tr_cost
+                        cost_by_model[mid] = cost_by_model.get(mid, 0.0) + tr_cost
 
             final_out = None
             for out in reversed(state.agent_outputs):
@@ -521,7 +623,9 @@ async def evaluate_genome_on_split(
                 "latency_ms": latency_ms,
                 "llm_calls": state.total_llm_calls,
                 "total_tokens": state.total_tokens_used or 0,
+                "total_cost_usd": round(task_cost_usd, 8) if has_cost else None,
                 "tokens_by_model": tokens_by_model,
+                "cost_by_model": {k: round(v, 8) for k, v in cost_by_model.items()},
                 "node_stats": node_stats,
                 "final_data": (final_out or {}).get("data", {}),
                 "final_summary": str((final_out or {}).get("summary", ""))[:200],
@@ -536,8 +640,11 @@ async def evaluate_genome_on_split(
     p95_lat = round(latencies[min(n - 1, max(0, int(0.95 * n)))], 2) if n else 0.0
     total_tokens = sum(r["total_tokens"] for r in results)
     total_calls = sum(r["llm_calls"] for r in results)
+    any_cost = any(r["total_cost_usd"] is not None for r in results)
+    total_cost_usd = round(sum(float(r["total_cost_usd"] or 0.0) for r in results), 6) if any_cost else None
 
     tokens_by_model_agg: dict[str, int] = {}
+    cost_by_model_agg: dict[str, float] = {}
     node_hotspots: dict[str, dict[str, Any]] = {}
     route_counts: dict[str, int] = {}
     for r in results:
@@ -545,24 +652,33 @@ async def evaluate_genome_on_split(
         route_counts[rt] = route_counts.get(rt, 0) + 1
         for mid, tok in r["tokens_by_model"].items():
             tokens_by_model_agg[mid] = tokens_by_model_agg.get(mid, 0) + tok
+        for mid, cost in r["cost_by_model"].items():
+            cost_by_model_agg[mid] = cost_by_model_agg.get(mid, 0.0) + float(cost)
         for ns in r["node_stats"]:
             nid = ns["node_id"]
-            slot = node_hotspots.setdefault(nid, {"calls": 0, "tokens": 0, "latency_ms": 0.0, "models": set()})
+            slot = node_hotspots.setdefault(
+                nid, {"calls": 0, "tokens": 0, "cost_usd": 0.0, "has_cost": False, "latency_ms": 0.0, "models": set()}
+            )
             slot["calls"] += 1
             slot["tokens"] += int(ns["tokens"])
+            if ns.get("cost_usd") is not None:
+                slot["has_cost"] = True
+                slot["cost_usd"] += float(ns["cost_usd"])
             slot["latency_ms"] = round(slot["latency_ms"] + float(ns["latency_ms"]), 1)
             if ns.get("provider_id"):
                 slot["models"].add(str(ns["provider_id"]))
 
-    hotspots_clean = {
-        nid: {
+    hotspots_clean = {}
+    for nid, v in node_hotspots.items():
+        item: dict[str, Any] = {
             "calls": v["calls"],
             "tokens": v["tokens"],
             "avg_latency_ms": round(v["latency_ms"] / max(1, v["calls"]), 1),
             "models": sorted(v["models"]),
         }
-        for nid, v in node_hotspots.items()
-    }
+        if v["has_cost"]:
+            item["cost_usd"] = round(v["cost_usd"], 6)
+        hotspots_clean[nid] = item
 
     return {
         "genome_id": genome.genome_id,
@@ -573,7 +689,9 @@ async def evaluate_genome_on_split(
         "p95_latency_ms": p95_lat,
         "total_llm_calls": total_calls,
         "total_tokens": total_tokens,
+        "total_cost_usd": total_cost_usd,
         "tokens_by_model": tokens_by_model_agg,
+        "cost_by_model": {k: round(v, 6) for k, v in cost_by_model_agg.items()},
         "route_counts": route_counts,
         "node_hotspots": hotspots_clean,
         "tasks": results,
@@ -664,7 +782,9 @@ class LLMMutator:
                 "pass_rate": train_eval["pass_rate"],
                 "avg_latency_ms": train_eval["avg_latency_ms"],
                 "total_tokens": train_eval["total_tokens"],
+                "total_cost_usd": train_eval.get("total_cost_usd"),
                 "tokens_by_model": train_eval["tokens_by_model"],
+                "cost_by_model": train_eval.get("cost_by_model"),
                 "heavy_model_name": heavy_model_name,
                 "route_counts": train_eval["route_counts"],
                 "node_hotspots": train_eval["node_hotspots"],
@@ -704,8 +824,14 @@ def pareto_compare(
 ) -> tuple[bool, str, float]:
     """
     Pareto selection on TRAIN split:
-    - Quality Win: score improves >= +0.015 (or pass_rate >= +0.03) without >1.5x token explosion.
-    - Efficiency Pareto Win: score does not regress (> -0.01) AND heavy_tokens/total_tokens/latency drops >= 12%.
+    - When real USD pricing (`total_cost_usd`) is available on both sides:
+      * Quality Win: score improves >= +0.015 (or pass_rate >= +0.03) with bounded USD cost & token ratio (<= 2.6x).
+      * Efficiency Pareto Win: score holds (>= -0.01), USD cost <= 1.05x, total tokens <= 1.50x,
+        AND USD cost or latency drops >= 12%.
+    - Without USD pricing:
+      * Quality Win: score improves >= +0.015 (or pass_rate >= +0.03) without token explosion.
+      * Efficiency Pareto Win: score holds (>= -0.01), total tokens <= 1.15x,
+        AND heavy_tokens/total_tokens/latency drops >= 12%.
     Returns (accepted, reason, composite_priority_score).
     """
     s_base = float(champ["avg_score"])
@@ -732,6 +858,48 @@ def pareto_compare(
     if s_delta < -0.01:
         return False, f"train score regressed ({s_base:.3f} -> {s_cand:.3f})", -1.0
 
+    cost_base = champ.get("total_cost_usd")
+    cost_cand = cand.get("total_cost_usd")
+    has_usd = (
+        isinstance(cost_base, (int, float))
+        and isinstance(cost_cand, (int, float))
+        and cost_base > 0
+        and cost_cand > 0
+    )
+
+    if has_usd:
+        cost_ratio = float(cost_cand) / float(cost_base)
+        cost_drop = 1.0 - cost_ratio
+        lat_drop = 1.0 - lat_ratio
+        max_cost_ratio = 2.6 if s_delta >= 0.15 else 1.55
+        # 1. Quality Win (bounded USD cost & token explosion guard)
+        if (s_delta >= 0.015 or (s_delta >= 0.0 and pr_delta >= 0.03)) and cost_ratio <= max_cost_ratio and tok_ratio <= 2.6:
+            priority = s_delta * 12.0 + (1.0 - cost_ratio) * 0.6 + (1.0 - tok_ratio) * 0.2
+            return (
+                True,
+                f"quality_win (train score {s_base:.3f} -> {s_cand:.3f}, +{s_delta:.3f}, usd {(cost_ratio-1)*100:+.1f}%)",
+                round(priority, 4),
+            )
+        # 2. Cost / Latency Pareto Win (real USD savings with anti-token-explosion guard)
+        if (
+            s_delta >= -0.01
+            and cost_ratio <= 1.05
+            and tok_ratio <= 1.50
+            and (cost_drop >= 0.12 or lat_drop >= 0.12)
+        ):
+            priority = max(cost_drop, lat_drop) * 0.8 + s_delta * 5.0
+            return (
+                True,
+                f"efficiency_pareto_win (score {s_base:.3f}->{s_cand:.3f}, usd {-cost_drop*100:+.1f}%, tok {(tok_ratio-1)*100:+.1f}%, lat {-lat_drop*100:+.1f}%)",
+                round(priority, 4),
+            )
+        return (
+            False,
+            f"no_pareto_gain (score {s_base:.3f}->{s_cand:.3f}, usd {(cost_ratio-1)*100:+.1f}%, tok {(tok_ratio-1)*100:+.1f}%, lat {(lat_ratio-1)*100:+.1f}%)",
+            0.0,
+        )
+
+    # Fallback when no USD pricing is configured
     # 1. Quality Win (allow larger token budget when achieving a major accuracy breakthrough >= +0.15)
     max_tok_ratio = 2.6 if s_delta >= 0.15 else 1.55
     if (s_delta >= 0.015 or (s_delta >= 0.0 and pr_delta >= 0.03)) and tok_ratio <= max_tok_ratio:
@@ -780,13 +948,19 @@ def render_evolution_report(lineage: dict[str, Any]) -> str:
         "",
         "## 1. Champion Evolution Curve (`Gen 0 → Gen K`)",
         "",
-        "| Gen | Genome ID | Train Score / Pass | **Held-Out Test Score / Pass** | Avg Latency | Total Tokens (Train+Test) | Heavy Model Tokens | Mutation Applied | Overfit Check |",
-        "| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :---: |",
+        "| Gen | Genome ID | Train Score / Pass | **Held-Out Test Score / Pass** | Avg Latency | Total Tokens (Train+Test) | Cost (USD) | Heavy Model Tokens | Mutation Applied | Overfit Check |",
+        "| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- | :---: |",
     ]
     for ch in champs:
         tr = ch["train_summary"]
         te = ch["test_summary"]
         tot_tok = tr["total_tokens"] + te["total_tokens"]
+        has_ch_cost = tr.get("total_cost_usd") is not None or te.get("total_cost_usd") is not None
+        cost_str = (
+            f"${float(tr.get('total_cost_usd') or 0.0) + float(te.get('total_cost_usd') or 0.0):.5f}"
+            if has_ch_cost
+            else "N/A"
+        )
         heavy_tok = (
             int((tr.get("tokens_by_model") or {}).get(heavy, 0)) + int((te.get("tokens_by_model") or {}).get(heavy, 0))
             if heavy
@@ -799,7 +973,7 @@ def render_evolution_report(lineage: dict[str, Any]) -> str:
             f"| Gen {ch['generation']} | `{ch['genome_id']}` | "
             f"{tr['avg_score']*100:.1f}% / {tr['pass_rate']*100:.1f}% | "
             f"**{te['avg_score']*100:.1f}% / {te['pass_rate']*100:.1f}%** | "
-            f"{te['avg_latency_ms']:.0f} ms | {tot_tok} | "
+            f"{te['avg_latency_ms']:.0f} ms | {tot_tok} | {cost_str} | "
             f"{heavy_tok if heavy_tok is not None else 'N/A'} | {mut_desc} | {overfit_tag} |"
         )
 
@@ -865,6 +1039,9 @@ async def run_evolution_loop(
     concurrency: int = 4,
     timeout_s: float = 90.0,
     mode: str = "live_api",
+    providers_path: str | Path | None = None,
+    gateway_strategy: str = "gated_effective_cost",
+    tier_prices: dict[str, tuple[float, float]] | None = None,
     executor_factory_override: Callable[[Path], NodeExecutor] | None = None,
     mutator_override: Any | None = None,
     verbose: bool = True,
@@ -884,12 +1061,16 @@ async def run_evolution_loop(
         raise ValueError(f"Initial Gen 0 genome invalid: {reason}")
 
     heavy_model = tier_models.get("strong")
+    shared_router: GatewayRouter | None = None
+    if providers_path is not None and executor_factory_override is None:
+        shared_router = GatewayRouter.from_yaml(providers_path, strategy=gateway_strategy)
 
     def _default_exec_factory(prompts_dir: Path) -> NodeExecutor:
         return OpenAICompatExecutor(
             api_key=api_key,
             base_url=base_url,
             tier_models=dict(tier_models),
+            gateway_router=shared_router,
             prompts_dir=prompts_dir,
         )
 
@@ -910,10 +1091,24 @@ async def run_evolution_loop(
 
     champ_genome = gen0
     champ_train = await evaluate_genome_on_split(
-        champ_genome, train_tasks, evaluator_fn, exec_factory, genomes_dir / "gen-0", concurrency=concurrency, timeout_s=timeout_s
+        champ_genome,
+        train_tasks,
+        evaluator_fn,
+        exec_factory,
+        genomes_dir / "gen-0",
+        concurrency=concurrency,
+        timeout_s=timeout_s,
+        tier_prices=tier_prices,
     )
     champ_test = await evaluate_genome_on_split(
-        champ_genome, test_tasks, evaluator_fn, exec_factory, genomes_dir / "gen-0", concurrency=concurrency, timeout_s=timeout_s
+        champ_genome,
+        test_tasks,
+        evaluator_fn,
+        exec_factory,
+        genomes_dir / "gen-0",
+        concurrency=concurrency,
+        timeout_s=timeout_s,
+        tier_prices=tier_prices,
     )
     champ_genome.materialize(o_dir / "champion")
 
@@ -1002,6 +1197,7 @@ async def run_evolution_loop(
                 genomes_dir / cid,
                 concurrency=concurrency,
                 timeout_s=timeout_s,
+                tier_prices=tier_prices,
             )
             accepted, sel_reason, priority = pareto_compare(champ_train, cand_train, heavy_model=heavy_model)
             if verbose:
@@ -1056,6 +1252,7 @@ async def run_evolution_loop(
                 genomes_dir / best_genome.genome_id,
                 concurrency=concurrency,
                 timeout_s=timeout_s,
+                tier_prices=tier_prices,
             )
             overfit_warn = (
                 (best_train["avg_score"] - champ_train["avg_score"] >= 0.03)
@@ -1118,6 +1315,8 @@ async def run_evolution_loop(
         "heavy_model": heavy_model,
         "mutator_model": mutator_model,
         "mutator_tokens_used": total_mutator_tokens,
+        "providers_path": str(providers_path) if providers_path else None,
+        "pricing_enabled": bool(providers_path or tier_prices),
         "champion_dir": str(o_dir / "champion"),
         "final_champion_id": champ_genome.genome_id,
         "champion_history": champion_history,
