@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -34,6 +35,7 @@ from adt.evolution.auto_evolve import (  # noqa: E402
     validate_genome,
 )
 from adt.executors.base import ExecutorResult  # noqa: E402
+from adt.executors.openai_compat import OpenAICompatExecutor, _compact_blackboard  # noqa: E402
 
 MULTIBRANCH_DIR = ROOT / "examples" / "support_router_multibranch"
 
@@ -244,6 +246,15 @@ class TestV010P2RefactorAndMultibranch(unittest.TestCase):
             for dom in ("faq", "security", "billing", "technical"):
                 self.assertGreaterEqual(counts[dom], 10, f"{split_name} missing balance for {dom}: {counts}")
             for row in rows:
+                self.assertEqual(
+                    row["input_context"],
+                    {
+                        "customer_tier": row["customer_tier"],
+                        "order_amount_usd": row["order_amount_usd"],
+                        "days_since_charge": row["days_since_charge"],
+                    },
+                    f"input_context mismatch on {row['id']}",
+                )
                 exp = row["expected"]
                 # Verify deterministic requires_human_approval rubric invariant across all 100 tasks
                 want_approval = exp["action"] == "manual_billing_review" or (
@@ -426,6 +437,71 @@ class TestV010P2RefactorAndMultibranch(unittest.TestCase):
             self.assertTrue((out_dir / "lineage.json").is_file())
             self.assertTrue((out_dir / "EVOLUTION_REPORT.md").is_file())
             self.assertTrue((out_dir / "champion" / "tree.yaml").is_file())
+
+    def test_openai_compat_forwards_input_context_and_compact_non_repo_upstream_data(self) -> None:
+        captured_messages: list[list[dict[str, str]]] = []
+
+        def _fake_call_sync(self, model, messages, timeout_s):
+            captured_messages.append(messages)
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "summary": "ok",
+                                    "referenced_files": [],
+                                    "data": {"route_domain": "billing"},
+                                }
+                            )
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60},
+            }
+
+        bb = {
+            "billing_policy_checker": {
+                "summary": "Matched manual review rule.",
+                "referenced_files": [],
+                "data": {"matched_rule": "rule_1", "priority": "P1", "requires_human_approval": True},
+            },
+            "huge_node": {
+                "summary": "Large output.",
+                "referenced_files": [],
+                "data": {"blob": "x" * 700},
+            },
+        }
+        # Default include_compact_data=False keeps legacy repo pruning behavior unchanged
+        legacy_bb = _compact_blackboard(bb, current_tool_names=set(), include_compact_data=False)
+        self.assertNotIn("data", legacy_bb["billing_policy_checker"])
+
+        executor = OpenAICompatExecutor(
+            api_key="mock",
+            base_url="http://127.0.0.1/v1",
+            tier_models={"fast": "m-fast", "balanced": "m-bal", "strong": "m-strong"},
+            prompts_dir=MULTIBRANCH_DIR / "prompts",
+        )
+        task_input = {
+            "user_goal": "Enterprise SLA refund request",
+            "input_context": {
+                "customer_tier": "enterprise",
+                "order_amount_usd": 80,
+                "days_since_charge": 12,
+            },
+        }
+        node_cfg = {"id": "refund_resolver", "type": "agent", "role": "Refund Resolver", "model_tier": "strong", "tools": []}
+        with mock.patch.object(OpenAICompatExecutor, "_call_sync", _fake_call_sync):
+            res = asyncio.run(executor.execute(node_cfg, task_input, {}, bb))
+        self.assertEqual(res.status, "ok")
+        self.assertEqual(len(captured_messages), 1)
+        user_payload = json.loads(captured_messages[0][1]["content"])
+        self.assertEqual(user_payload["input_context"], task_input["input_context"])
+        self.assertEqual(
+            user_payload["upstream_blackboard"]["billing_policy_checker"]["data"],
+            bb["billing_policy_checker"]["data"],
+        )
+        self.assertNotIn("data", user_payload["upstream_blackboard"]["huge_node"])
 
 
 if __name__ == "__main__":

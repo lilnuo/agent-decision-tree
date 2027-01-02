@@ -73,7 +73,12 @@ def _compact_tool_facts(tool_facts: dict[str, Any], tier: str) -> dict[str, Any]
     return out
 
 
-def _compact_blackboard(blackboard: dict[str, Any], *, current_tool_names: set[str]) -> dict[str, Any]:
+def _compact_blackboard(
+    blackboard: dict[str, Any],
+    *,
+    current_tool_names: set[str],
+    include_compact_data: bool = False,
+) -> dict[str, Any]:
     """Keep upstream blackboard minimal for LLM API calls (high signal, minimal input tokens)."""
     raw = _summarize_blackboard(blackboard, current_tool_names=current_tool_names)
     compact: dict[str, Any] = {}
@@ -93,6 +98,9 @@ def _compact_blackboard(blackboard: dict[str, Any], *, current_tool_names: set[s
             data_obj = val.get("data")
             if isinstance(data_obj, dict) and "patch_proposal" in data_obj:
                 entry["patch_proposal"] = data_obj["patch_proposal"]
+            elif include_compact_data and isinstance(data_obj, dict) and data_obj:
+                if len(json.dumps(data_obj, ensure_ascii=False)) <= 600:
+                    entry["data"] = data_obj
             compact[key] = entry
         else:
             compact[key] = val
@@ -239,6 +247,7 @@ class OpenAICompatExecutor:
             "upstream_blackboard": _compact_blackboard(
                 blackboard,
                 current_tool_names=set(tool_facts.keys()),
+                include_compact_data=not has_repo,
             ),
             "gatekeeper_feedback": blackboard.get("gatekeeper_feedback"),
         }
