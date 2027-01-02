@@ -1,0 +1,44 @@
+version: "gen-1-cand-2"
+parent_version: "gen-0"
+name: "issue-triage-strong-baseline"
+description: "Hand-crafted strong Gen 0 baseline (3-stage all-strong pipeline, no naive urgent shortcut) to test whether adt evolve-loop can improve cost/latency Pareto efficiency via mutate_model_tier & mutate_topology without sacrificing held-out accuracy."
+
+settings:
+  default_timeout_ms: 60000
+  max_retries_per_node: 0
+  enable_repo_cache: false
+
+root:
+  id: "triage_router"
+  type: "router"
+  fast_rules: []
+  branches:
+    - condition: "always"
+      target: "strong_triage_pipeline"
+
+fast_paths: {}
+
+branches:
+  strong_triage_pipeline:
+    type: "sequence"
+    children:
+      - id: "classifier"
+        type: "agent"
+        role: "Ticket Classifier"
+        model_tier: "strong"
+        tools: []
+      - id: "policy_verifier"
+        type: "agent"
+        role: "Urgency & Policy Verifier"
+        model_tier: "strong"
+        tools: []
+      - id: "severity_assessor"
+        type: "agent"
+        role: "Severity & Team Assessor"
+        model_tier: "strong"
+        tools: []
+
+gatekeeper:
+  id: "final_gatekeeper"
+  deterministic_checks:
+    - "output_schema_valid"

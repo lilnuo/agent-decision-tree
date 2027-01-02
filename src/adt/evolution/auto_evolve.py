@@ -42,6 +42,7 @@ from adt.executors.base import NodeExecutor
 from adt.executors.openai_compat import OpenAICompatExecutor, _extract_usage, parse_llm_json
 from adt.gateway.router import GatewayRouter
 from adt.utils.expr import eval_condition
+from adt.utils.paths import build_ssl_context
 from adt.utils.yaml_loader import load_yaml_text
 
 VALID_TIERS = {"fast", "balanced", "strong"}
@@ -580,8 +581,15 @@ async def evaluate_genome_on_split(
             cost_by_model: dict[str, float] = {}
             task_cost_usd = 0.0
             has_cost = False
+            task_failed_calls = 0
+            task_errors: list[str] = []
             for tr in state.traces:
                 if tr.node_type == "agent" and tr.status != "skipped":
+                    if tr.status == "failed":
+                        task_failed_calls += 1
+                        err_txt = str(tr.detail or "").strip()
+                        if err_txt:
+                            task_errors.append(err_txt[:220])
                     tr_cost = _compute_trace_cost_usd(
                         tr,
                         tier_prices=tier_prices,
@@ -624,6 +632,8 @@ async def evaluate_genome_on_split(
                 "llm_calls": state.total_llm_calls,
                 "total_tokens": state.total_tokens_used or 0,
                 "total_cost_usd": round(task_cost_usd, 8) if has_cost else None,
+                "failed_calls": task_failed_calls,
+                "errors": task_errors,
                 "tokens_by_model": tokens_by_model,
                 "cost_by_model": {k: round(v, 8) for k, v in cost_by_model.items()},
                 "node_stats": node_stats,
@@ -647,7 +657,13 @@ async def evaluate_genome_on_split(
     cost_by_model_agg: dict[str, float] = {}
     node_hotspots: dict[str, dict[str, Any]] = {}
     route_counts: dict[str, int] = {}
+    failed_calls_total = 0
+    sample_errors: list[str] = []
     for r in results:
+        failed_calls_total += int(r.get("failed_calls", 0))
+        for err_msg in r.get("errors") or []:
+            if err_msg not in sample_errors and len(sample_errors) < 3:
+                sample_errors.append(err_msg)
         rt = r["route_target"]
         route_counts[rt] = route_counts.get(rt, 0) + 1
         for mid, tok in r["tokens_by_model"].items():
@@ -688,6 +704,8 @@ async def evaluate_genome_on_split(
         "avg_latency_ms": avg_lat,
         "p95_latency_ms": p95_lat,
         "total_llm_calls": total_calls,
+        "failed_calls": failed_calls_total,
+        "sample_errors": sample_errors,
         "total_tokens": total_tokens,
         "total_cost_usd": total_cost_usd,
         "tokens_by_model": tokens_by_model_agg,
@@ -732,7 +750,7 @@ class LLMMutator:
             headers=headers,
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+        with urllib.request.urlopen(req, timeout=self.timeout_s, context=build_ssl_context()) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     async def propose(
@@ -1100,6 +1118,16 @@ async def run_evolution_loop(
         timeout_s=timeout_s,
         tier_prices=tier_prices,
     )
+    if (
+        champ_train["sample_size"] > 0
+        and champ_train["total_tokens"] == 0
+        and champ_train.get("failed_calls", 0) > 0
+        and champ_train["avg_score"] == 0.0
+    ):
+        raise RuntimeError(
+            f"Gen 0 evaluation failed completely ({champ_train['failed_calls']} failed LLM calls; "
+            f"sample errors: {champ_train.get('sample_errors', [])})"
+        )
     champ_test = await evaluate_genome_on_split(
         champ_genome,
         test_tasks,

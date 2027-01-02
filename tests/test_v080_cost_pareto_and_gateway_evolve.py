@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ from adt.evolution.auto_evolve import (  # noqa: E402
 )
 from adt.executors.base import ExecutorResult  # noqa: E402
 from adt.executors.openai_compat import OpenAICompatExecutor  # noqa: E402
+from adt.utils.paths import build_ssl_context, load_dotenv_if_present  # noqa: E402
 
 STRONG_BASELINE_DIR = ROOT / "examples" / "issue_triage_strong_baseline"
 PROVIDERS_YAML = ROOT / "config" / "providers.yaml"
@@ -311,6 +313,74 @@ class TestV080CostParetoAndGatewayEvolve(unittest.TestCase):
                 env=env,
             )
             self.assertNotEqual(proc.returncode, 0, f"Removed subcommand '{removed}' should fail")
+
+    def test_load_dotenv_if_present_sets_missing_keys_without_overwriting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / ".env").write_text(
+                "\n".join(
+                    [
+                        "# comment line",
+                        "ADT_TEST_DOTENV_A=hello",
+                        'export ADT_TEST_DOTENV_B="quoted value"',
+                        "ADT_TEST_DOTENV_EXISTING=should_not_override",
+                        "INVALID-KEY=ignored",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"ADT_TEST_DOTENV_EXISTING": "keep_me"}, clear=False):
+                os.environ.pop("ADT_TEST_DOTENV_A", None)
+                os.environ.pop("ADT_TEST_DOTENV_B", None)
+                loaded = load_dotenv_if_present([d])
+                self.assertEqual(loaded, ["ADT_TEST_DOTENV_A", "ADT_TEST_DOTENV_B"])
+                self.assertEqual(os.environ["ADT_TEST_DOTENV_A"], "hello")
+                self.assertEqual(os.environ["ADT_TEST_DOTENV_B"], "quoted value")
+                self.assertEqual(os.environ["ADT_TEST_DOTENV_EXISTING"], "keep_me")
+
+    def test_build_ssl_context_enforces_cert_verification(self) -> None:
+        ctx = build_ssl_context()
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+
+    def test_run_evolution_loop_fails_fast_when_gen0_all_llm_calls_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            task_dir = _make_mini_task_dir(base)
+            out_dir = base / "out_failfast"
+
+            class _FailingExec:
+                mode = "fake"
+
+                async def execute(self, node_cfg, task_input, tool_facts, blackboard):
+                    return ExecutorResult(
+                        node_id=str(node_cfg["id"]),
+                        status="failed",
+                        error="HTTP 401 Unauthorized",
+                        llm_calls=1,
+                        tokens_used=None,
+                    )
+
+            mutator = _CapturingMutator()
+            with self.assertRaises(RuntimeError) as ctx:
+                asyncio.run(
+                    run_evolution_loop(
+                        task_dir=task_dir,
+                        out_dir=out_dir,
+                        generations=1,
+                        candidates_per_gen=1,
+                        tier_models={"fast": "m-fast", "balanced": "m-bal", "strong": "m-strong"},
+                        mutator_model="m-strong",
+                        api_key="test-key",
+                        base_url="https://example.invalid/v1",
+                        executor_factory_override=lambda _p: _FailingExec(),
+                        mutator_override=mutator,
+                        verbose=False,
+                    )
+                )
+            self.assertIn("Gen 0 evaluation failed completely", str(ctx.exception))
+            self.assertIn("HTTP 401 Unauthorized", str(ctx.exception))
+            self.assertEqual(len(mutator.seen_train_evals), 0)
 
 
 if __name__ == "__main__":

@@ -43,6 +43,18 @@ flowchart TD
     gen_2_cand_2 -->|"WIN"| gen_3_cand_2
 ```
 
+### 2. Anti-Strawman Live Proof: Evolving a Strong Hand-Crafted Baseline (Real USD Pareto)
+
+On [`examples/issue_triage_strong_baseline/`](examples/issue_triage_strong_baseline/) (exact same `30 train / 20 held-out` split, **hand-crafted 3-stage all-`strong` Gen 0** already hitting `95.0%` held-out), `v0.8.0` ran 3 generations with real USD pricing (`--tier-prices`, Standard-tier rates: `gpt-6-sol`/`6.2-sol` `\$2/\$10`, `gpt-6.2-astra`/`6.3-astra` `\$8/\$40` per 1M, excluding cache discounts):
+
+| Gen | Genome ID | Train Score / Pass | **Held-Out Test / Exact Pass** | Test Avg Latency | Total Tokens (Train+Test) | **Cost (USD)** | Heavy-Model Tokens | Autonomous Mutation Discovered | Overfit Check |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- | :---: |
+| **Gen 0** | `gen-0` | `90.0%` / `70.0%` | **`95.0%` / `85.0%`** | `12,049 ms` | `329,607` | **`$3.05100`** | `329,607` | Hand-crafted 3-stage all-`strong` baseline | OK |
+| **Gen 1** | `gen-1-cand-1` | `96.7%` / `90.0%` | **`100.0%` / `100.0%`** | `13,322 ms` | `321,389` | `$2.99454` | `321,389` | `mutate_prompt` (`severity_assessor`: impact/paging rubric) | OK |
+| **Gen 3** | `gen-3-cand-2` | `95.8%` / `90.0%` | **`100.0%` / `100.0%`** | `12,624 ms` (`+4.8%`) | **`317,854` (`-3.6%`)** | **`$2.14844` (`-29.6%`)** | **`201,000` (`-39.0%`)** | `mutate_model_tier` (`policy_verifier`: `strong` → `balanced`) | OK |
+
+> **Honest Note**: Gen 2 rolled back both candidates (one prompt > 4,500 chars rejected by validator; one `mutate_topology` removal dropped train `96.7% → 95.0%`). In Gen 3, the Mutator read that rollback history and kept `policy_verifier` while downgrading it to `balanced`, cutting USD cost **`-29.6%`** and total tokens **`-3.6%`** (no token explosion). Held-out latency ticked up slightly (`+4.8%`), mutator overhead was `20,848` tokens, and `N = 20` is a small held-out split. Full report: [`records/runs/evolve-issue-triage-strong-live/EVOLUTION_REPORT.md`](records/runs/evolve-issue-triage-strong-live/EVOLUTION_REPORT.md).
+
 ---
 
 ## Why `adt`? (Comparison vs. Alternatives)
@@ -67,6 +79,8 @@ pip install -e .
 ```
 
 ### 2. Watch a Decision Tree Evolve Across 3 Generations
+
+`adt` auto-loads `.env` from the current directory (or `.adt/.env`) without overwriting existing environment variables and resolves macOS system CA certificates out of the box (strict `CERT_REQUIRED` TLS).
 
 ```bash
 export ADT_API_KEY="sk-your-key"
@@ -138,10 +152,10 @@ Then run `adt evolve-loop --task-dir my_task --generations 5`.
 | Benchmark | Mode / Models | Verified Result & Honest Trade-Offs | Artifacts |
 | :--- | :--- | :--- | :--- |
 | **Self-Evolving Tree (`examples/issue_triage`)** | `live_api` (`30 train / 20 held-out`, `gpt-6-sol` + `6.2-astra` + `6.3-astra`) | Pre-guardrail `v0.7.0` run `Gen 0 → Gen 3`: held-out score **`35.0% → 95.0%`** (`0% → 90%` exact pass), latency **`-30.9%`**, heavy-model tokens **`-38.5%`**, `OVERFIT=False` (caveat: Gen 3 total tokens spiked `45,262 → 114,004`, train `+205.4%`; fixed in `v0.8.0` USD Pareto + token caps) | [EVOLUTION_REPORT.md](records/runs/evolve-issue-triage-live/EVOLUTION_REPORT.md) · [op-0021](records/operations/op-0021-v070-self-evolving-tree-engine.md) · [op-0022](records/operations/op-0022-v080-refocus-cost-pareto-and-cleanup.md) |
-| **Strong-Baseline Pareto (`examples/issue_triage_strong_baseline`)** | `live_api` (hand-crafted 3-stage `strong` Gen 0) | Ready-to-run anti-strawman suite (`N/A` live numbers until executed with your API key) | [README](examples/issue_triage_strong_baseline/README.md) |
+| **Strong-Baseline Pareto (`examples/issue_triage_strong_baseline`)** | `live_api` (`30 train / 20 held-out`, `gpt-6-sol` + `6.2-sol` + `6.2-astra` + `6.3-astra`, `$2/$10` & `$8/$40` per 1M) | `v0.8.0` USD Pareto `Gen 0 → Gen 3`: held-out **`95.0%/85.0% → 100.0%/100.0%`**, cost **`$3.05100 → $2.14844` (`-29.6%`)**, total tokens **`-3.6%`**, heavy tokens **`-39.0%`**, `OVERFIT=False` (trade-off: latency **`+4.8%`**, mutator `20,848` tok, `N=20` held-out) | [EVOLUTION_REPORT.md](records/runs/evolve-issue-triage-strong-live/EVOLUTION_REPORT.md) · [op-0023](records/operations/op-0023-v080-strong-baseline-usd-pareto-live.md) |
 | **Code Repo Audit A/B (`examples/code_repo_audit`)** | `live_api` (`m2_real_e2e_v1`, `N = 10`) | **All-Strong** (`gpt-6.3-astra`): F1 **`69.6%`** vs Fair Single-Turn `48.9%` (10/10 wins; trade-off: `2.72x` tokens). **Tiered Mixed**: F1 **`61.6%`** (`+12.7pp`), P50 **`34.9s`** (**`32.9%` faster** than single-turn), heavy-model tokens **`91.4k`** (**`-13.3%`** vs single-turn) | [4-Way Pareto](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
 | **20-Task Immutable Blind Suite (`e2e_blind_v1`)** | `local` (12 adversarial negation + 8 unseen repos) | Routing **`50.0% → 95.0%`**; end-to-end pass **`65.0%`** (7 remaining misses transparently documented in `fail-004`) | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) |
-| **CI Deterministic Regression Gates** | `local` (83 unit tests + 5 suites / 23 tasks) | All 5 regression gates **100.0%**, Python 3.10–3.12 CI green | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
+| **CI Deterministic Regression Gates** | `local` (86 unit tests + 5 suites / 23 tasks) | All 5 regression gates **100.0%**, Python 3.10–3.12 CI green | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
 
 ---
 

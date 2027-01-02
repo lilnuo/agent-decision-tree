@@ -2,9 +2,73 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
+import ssl
 from pathlib import Path
 from typing import Any
+
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_SYSTEM_CA_CANDIDATES = (
+    "/etc/ssl/cert.pem",
+    "/etc/ssl/certs/ca-certificates.crt",
+)
+
+
+def build_ssl_context() -> ssl.SSLContext:
+    """
+    Build a strictly verified SSLContext (`CERT_REQUIRED`).
+    On macOS Python 3.12 framework builds where OpenSSL's default cafile is unset,
+    falls back to standard OS CA bundles or `certifi` without ever disabling verification.
+    """
+    paths = ssl.get_default_verify_paths()
+    if paths.cafile or paths.capath:
+        return ssl.create_default_context()
+    for cand in _SYSTEM_CA_CANDIDATES:
+        if Path(cand).is_file():
+            return ssl.create_default_context(cafile=cand)
+    try:
+        import certifi  # type: ignore[import-not-found]
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def load_dotenv_if_present(search_dirs: list[Path] | None = None) -> list[str]:
+    """
+    Zero-dependency `.env` loader. Checks `<dir>/.env` in `search_dirs`
+    (default: `[cwd, cwd/.adt]`), sets missing environment variables via
+    `os.environ.setdefault` (never overwrites existing values), and returns
+    only the list of loaded key names (never secret values).
+    """
+    dirs = search_dirs if search_dirs is not None else [Path.cwd(), Path.cwd() / ".adt"]
+    loaded: list[str] = []
+    for d in dirs:
+        env_file = Path(d) / ".env"
+        if not env_file.is_file():
+            continue
+        text = env_file.read_text(encoding="utf-8", errors="ignore")
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].strip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            if not _ENV_KEY_RE.match(key):
+                continue
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            if key not in os.environ:
+                os.environ[key] = val
+                loaded.append(key)
+    return loaded
 
 
 def _package_defaults_dir() -> Path:

@@ -24,7 +24,7 @@ from adt.executors.host_bridge import HostBridgeExecutor
 from adt.executors.local_deterministic import LocalDeterministicExecutor
 from adt.executors.openai_compat import OpenAICompatExecutor
 from adt.mcp.server import run_stdio_server
-from adt.utils.paths import init_workspace, resolve_default_tree
+from adt.utils.paths import init_workspace, load_dotenv_if_present, resolve_default_tree
 
 
 def _build_executor(
@@ -50,6 +50,8 @@ def _build_executor(
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Load `.env` before constructing argparse so env-based defaults pick it up.
+    load_dotenv_if_present()
     parser = argparse.ArgumentParser(
         prog="adt",
         description=(
