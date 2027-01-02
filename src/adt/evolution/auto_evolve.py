@@ -823,6 +823,7 @@ class LLMMutator:
             '   OR {"op": "mutate_topology", "action": "remove_node", "node_id": "<id>"}\n\n'
             "Rules:\n"
             "- Inspect `node_traces` on each failure to assign credit to the EXACT upstream or downstream node that introduced the error (never guess blindly).\n"
+            "- HARD LIMIT: Every mutate_prompt 'new_prompt' MUST be concise and strictly <= 4000 characters (validator rejects > 4500 chars). Prefer tight, structured bullet rules over verbose prose.\n"
             "- Prefer fixing the biggest accuracy failures FIRST (bad fast_rules, vague prompts lacking clear domain rules).\n"
             "- Once train score is strong (>= 0.85), ALSO propose cost/latency Pareto wins (e.g. downgrading a light node "
             "from strong -> fast/balanced with optional runtime `escalate_to_tier`, or pruning redundant nodes).\n"
@@ -1072,42 +1073,53 @@ def passes_minibatch_gate(
     """Stage-1 cascade screening gate before paying for a full train evaluation."""
     s_base = float(champ_slice["avg_score"])
     s_cand = float(cand_mini["avg_score"])
-    if s_cand < s_base - 0.03:
+    if s_cand < s_base - 0.02:
         return False, f"minibatch_pruned (score regressed {s_base:.3f} -> {s_cand:.3f})"
+
+    tok_b = max(1, int(champ_slice["total_tokens"]))
+    tok_c = max(1, int(cand_mini["total_tokens"]))
+    tok_ratio = tok_c / tok_b
+    lat_b = max(1.0, float(champ_slice["avg_latency_ms"]))
+    lat_c = max(1.0, float(cand_mini["avg_latency_ms"]))
+    tok_drop = (tok_b - tok_c) / tok_b
+    lat_drop = (lat_b - lat_c) / lat_b
+    cost_b = champ_slice.get("total_cost_usd")
+    cost_c = cand_mini.get("total_cost_usd")
+    has_usd = (
+        isinstance(cost_b, (int, float))
+        and isinstance(cost_c, (int, float))
+        and cost_b > 0
+        and cost_c > 0
+    )
+    cost_ratio = (float(cost_c) / float(cost_b)) if has_usd else 1.0
+    usd_drop = (1.0 - cost_ratio) if has_usd else 0.0
+
+    if s_cand >= s_base + 0.01:
+        if tok_ratio <= 2.2:
+            return True, f"minibatch_pass (score promising {s_base:.3f} -> {s_cand:.3f}, tok {(tok_ratio-1)*100:+.1f}%)"
+        return False, f"minibatch_pruned (token bloat tok {(tok_ratio-1)*100:+.1f}% despite score {s_base:.3f} -> {s_cand:.3f})"
+
+    if s_cand < s_base - 0.005:
+        return False, f"minibatch_pruned (score dipped {s_base:.3f} -> {s_cand:.3f})"
 
     ok_p, p_reason, _ = pareto_compare(champ_slice, cand_mini, heavy_model=heavy_model)
     if ok_p:
         return True, f"minibatch_pass ({p_reason})"
-    if s_cand >= s_base + 0.01:
-        return True, f"minibatch_pass (score promising {s_base:.3f} -> {s_cand:.3f})"
 
-    if s_cand >= s_base - 0.015:
-        tok_b = max(1, int(champ_slice["total_tokens"]))
-        tok_c = max(1, int(cand_mini["total_tokens"]))
-        lat_b = max(1.0, float(champ_slice["avg_latency_ms"]))
-        lat_c = max(1.0, float(cand_mini["avg_latency_ms"]))
-        tok_drop = (tok_b - tok_c) / tok_b
-        lat_drop = (lat_b - lat_c) / lat_b
-        cost_b = champ_slice.get("total_cost_usd")
-        cost_c = cand_mini.get("total_cost_usd")
-        usd_drop = (
-            (float(cost_b) - float(cost_c)) / float(cost_b)
-            if isinstance(cost_b, (int, float)) and isinstance(cost_c, (int, float)) and cost_b > 0
-            else 0.0
-        )
+    if tok_ratio <= 1.25 and (not has_usd or cost_ratio <= 1.05):
         heavy_drop = 0.0
         if heavy_model:
             hb = int((champ_slice.get("tokens_by_model") or {}).get(heavy_model, 0))
             hc = int((cand_mini.get("tokens_by_model") or {}).get(heavy_model, 0))
             if hb > 0:
                 heavy_drop = (hb - hc) / hb
-        if usd_drop >= 0.08 or tok_drop >= 0.08 or heavy_drop >= 0.10 or lat_drop >= 0.10:
+        if usd_drop >= 0.12 or tok_drop >= 0.12 or heavy_drop >= 0.15 or lat_drop >= 0.15:
             return (
                 True,
                 f"minibatch_pass (efficiency promising: usd {-usd_drop*100:+.1f}%, tok {-tok_drop*100:+.1f}%, heavy {-heavy_drop*100:+.1f}%)",
             )
 
-    return False, f"minibatch_pruned (score {s_base:.3f} -> {s_cand:.3f}, no quality/efficiency promise)"
+    return False, f"minibatch_pruned (score {s_base:.3f} -> {s_cand:.3f}, tok {(tok_ratio-1)*100:+.1f}%, no quality/efficiency promise)"
 
 
 def _mutation_target_key(mutation: dict[str, Any] | None) -> tuple[str, str] | None:
@@ -1489,12 +1501,31 @@ async def run_evolution_loop(
         if isinstance(ev.get("total_cost_usd"), (int, float)):
             cumulative_cost_usd = round(cumulative_cost_usd + float(ev["total_cost_usd"]), 6)
 
+    last_train_cost = float(champ_train.get("total_cost_usd") or 0.0)
+    last_test_cost = float(champ_test.get("total_cost_usd") or 0.0)
+
+    def _exceeds_budget(est_next_usd: float, *, include_test_reserve: bool = True) -> bool:
+        if max_budget_usd is None:
+            return False
+        if cumulative_cost_usd >= max_budget_usd:
+            return True
+        reserve = last_test_cost if include_test_reserve else 0.0
+        return (est_next_usd + reserve > 0.0) and (cumulative_cost_usd + est_next_usd + reserve > max_budget_usd)
+
     for gen_idx in range(1, generations + 1):
-        if max_budget_usd is not None and cumulative_cost_usd >= max_budget_usd:
+        use_minibatch_preview = 0 < minibatch_size < len(train_tasks)
+        est_gen_min = (
+            last_train_cost * (minibatch_size / max(1, len(train_tasks)))
+            if use_minibatch_preview
+            else last_train_cost
+        )
+        if _exceeds_budget(est_gen_min, include_test_reserve=True):
             budget_exhausted = True
             if verbose:
                 print(
-                    f"[evolve-loop] Budget fuse reached (${cumulative_cost_usd:.5f} >= ${max_budget_usd:.5f}); stopping before Gen {gen_idx}.",
+                    f"[evolve-loop] Budget fuse reached with test reserve "
+                    f"(${cumulative_cost_usd:.5f} + est ${est_gen_min:.5f} + reserve ${last_test_cost:.5f} > ${max_budget_usd:.5f}); "
+                    f"stopping before Gen {gen_idx}.",
                     file=sys.stderr,
                     flush=True,
                 )
@@ -1519,11 +1550,18 @@ async def run_evolution_loop(
         champ_mb_slice = slice_eval_summary(champ_train, mb_indices) if use_minibatch else {}
 
         for c_idx, prop in enumerate(proposals, start=1):
-            if max_budget_usd is not None and cumulative_cost_usd >= max_budget_usd:
+            est_cand = (
+                last_train_cost * (len(mb_tasks) / max(1, len(train_tasks)))
+                if use_minibatch
+                else last_train_cost
+            )
+            if _exceeds_budget(est_cand, include_test_reserve=True):
                 budget_exhausted = True
                 if verbose:
                     print(
-                        f"[evolve-loop] Budget fuse reached (${cumulative_cost_usd:.5f} >= ${max_budget_usd:.5f}); stopping Gen {gen_idx}.",
+                        f"[evolve-loop] Budget fuse reached with test reserve "
+                        f"(${cumulative_cost_usd:.5f} + est ${est_cand:.5f} + reserve ${last_test_cost:.5f} > ${max_budget_usd:.5f}); "
+                        f"stopping Gen {gen_idx}.",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -1591,7 +1629,8 @@ async def run_evolution_loop(
                     if verbose:
                         print(f"  [{cid}] PRUNED stage-1 ({len(mb_tasks)}/{len(train_tasks)}): {mb_reason}", file=sys.stderr, flush=True)
                     continue
-                if max_budget_usd is not None and cumulative_cost_usd >= max_budget_usd:
+                est_rem = last_train_cost * ((len(train_tasks) - len(mb_tasks)) / max(1, len(train_tasks)))
+                if _exceeds_budget(est_rem, include_test_reserve=True):
                     budget_exhausted = True
                     break
                 precomputed_stage1 = {mb_indices[k]: cand_mini["tasks"][k] for k in range(len(mb_indices))}
@@ -1650,7 +1689,7 @@ async def run_evolution_loop(
         # Pillar 3: Zero-Cost Lineage-Aware Modular Merge (GEPA Algorithm 3)
         if (
             len(full_train_siblings) >= 2
-            and not (max_budget_usd is not None and cumulative_cost_usd >= max_budget_usd)
+            and not _exceeds_budget(last_train_cost, include_test_reserve=True)
         ):
             merge_id = f"gen-{gen_idx}-merge-1"
             merged_genome: TreeGenome | None = None
@@ -1771,6 +1810,8 @@ async def run_evolution_loop(
             champ_genome = best_genome
             champ_train = best_train
             champ_test = best_test
+            last_train_cost = float(champ_train.get("total_cost_usd") or last_train_cost)
+            last_test_cost = float(champ_test.get("total_cost_usd") or last_test_cost)
             champ_genome.materialize(o_dir / "champion")
 
             champion_history.append(

@@ -14,12 +14,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from unittest import mock
+
 from adt.engine.state import NodeTrace  # noqa: E402
 from adt.engine.tree_engine import BehaviorTreeEngine  # noqa: E402
 from adt.evolution.auto_evolve import (  # noqa: E402
+    LLMMutator,
     TreeGenome,
     _compute_trace_cost_usd,
     apply_genome_mutation,
+    passes_minibatch_gate,
     run_evolution_loop,
     select_minibatch,
     try_lineage_merge,
@@ -516,6 +520,121 @@ gatekeeper:
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("--minibatch-size", proc.stdout)
         self.assertIn("--max-budget-usd", proc.stdout)
+
+    def test_mutator_prompt_explicitly_states_4500_char_hard_limit(self) -> None:
+        captured_messages: list[list[dict]] = []
+
+        def _fake_call_llm(self_mut, messages):
+            captured_messages.append(messages)
+            return {
+                "choices": [{"message": {"content": json.dumps({"diagnosis": "ok", "proposals": []})}}],
+                "usage": {"total_tokens": 10},
+            }
+
+        g0 = TreeGenome.load(STRONG_BASELINE_DIR, genome_id="gen-0", generation=0)
+        mut = LLMMutator(api_key="k", base_url="https://example.invalid/v1", model="m")
+        fake_train = {
+            "avg_score": 0.9,
+            "pass_rate": 0.8,
+            "avg_latency_ms": 1000.0,
+            "total_tokens": 1000,
+            "total_cost_usd": 0.01,
+            "tokens_by_model": {},
+            "cost_by_model": {},
+            "route_counts": {},
+            "node_hotspots": {},
+            "tasks": [],
+        }
+        with mock.patch.object(LLMMutator, "_call_llm", _fake_call_llm):
+            asyncio.run(mut.propose(g0, fake_train, [], num_candidates=2))
+        self.assertEqual(len(captured_messages), 1)
+        sys_msg = captured_messages[0][0]["content"]
+        self.assertIn("4000", sys_msg)
+        self.assertIn("4500", sys_msg)
+
+    def test_minibatch_gate_rejects_slight_regression_and_token_bloat(self) -> None:
+        base = {
+            "avg_score": 0.95,
+            "pass_rate": 0.90,
+            "total_tokens": 10000,
+            "total_cost_usd": 0.10,
+            "avg_latency_ms": 2000.0,
+            "tokens_by_model": {"strong-m": 10000},
+        }
+        # -0.025 regression -> REJECT
+        ok_reg, _ = passes_minibatch_gate(base, {**base, "avg_score": 0.925})
+        self.assertFalse(ok_reg)
+        # Efficiency-only with -0.01 dip -> REJECT
+        ok_dip, _ = passes_minibatch_gate(base, {**base, "avg_score": 0.94, "total_cost_usd": 0.07})
+        self.assertFalse(ok_dip)
+        # Quality gain with token bloat (2.5x) -> REJECT
+        ok_bloat, _ = passes_minibatch_gate(base, {**base, "avg_score": 0.96, "total_tokens": 25000, "total_cost_usd": 0.25})
+        self.assertFalse(ok_bloat)
+        # Steady score with -15% USD savings and tok_ratio=1.0 -> ACCEPT
+        ok_save, _ = passes_minibatch_gate(base, {**base, "avg_score": 0.95, "total_cost_usd": 0.085, "total_tokens": 10000})
+        self.assertTrue(ok_save)
+
+    def test_budget_fuse_reserves_test_buffer_preventing_overshoot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            task_dir = _copy_triage_subset(base, train_n=2, test_n=2)
+            out_dir = base / "out_reserve"
+            train_rows = [json.loads(l) for l in (task_dir / "train.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+            test_rows = [json.loads(l) for l in (task_dir / "test.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+            exp_map = {r["user_goal"]: r["expected"] for r in train_rows + test_rows}
+
+            def _make_exec(prompts_dir: Path):
+                improved = "WIN_RESERVE" in (prompts_dir / "severity_assessor.md").read_text(encoding="utf-8")
+
+                class _CostlyExec:
+                    mode = "fake"
+
+                    async def execute(self, node_cfg, task_input, tool_facts, blackboard):
+                        exp = exp_map[task_input["user_goal"]]
+                        data = dict(exp) if improved else {"category": exp["category"], "severity": "P3", "owner_team": exp["owner_team"], "needs_immediate_page": False}
+                        return ExecutorResult(
+                            node_id=str(node_cfg["id"]),
+                            status="ok",
+                            summary="ok",
+                            data=data,
+                            llm_calls=1,
+                            tokens_used=1000,
+                            prompt_tokens=800,
+                            completion_tokens=200,
+                            # 2 tasks * 3 nodes * $0.05 = $0.30 per split (train=$0.30, test=$0.30)
+                            estimated_cost_usd=0.05,
+                        )
+
+                return _CostlyExec()
+
+            mutator = _CapturingMutator(
+                [
+                    [
+                        {"hypothesis": "c1 wins", "mutation": {"op": "mutate_prompt", "node_id": "severity_assessor", "new_prompt": "# WIN_RESERVE"}},
+                        {"hypothesis": "c2 should be halted by reserve", "mutation": {"op": "mutate_model_tier", "node_id": "policy_verifier", "new_tier": "fast"}},
+                    ]
+                ]
+            )
+            lineage = asyncio.run(
+                run_evolution_loop(
+                    task_dir=task_dir,
+                    out_dir=out_dir,
+                    generations=2,
+                    candidates_per_gen=2,
+                    max_budget_usd=1.25,
+                    tier_models={"fast": "m-f", "balanced": "m-b", "strong": "m-s"},
+                    mutator_model="m-s",
+                    api_key="test",
+                    base_url="https://example.invalid/v1",
+                    executor_factory_override=_make_exec,
+                    mutator_override=mutator,
+                    verbose=False,
+                )
+            )
+            self.assertTrue(lineage["budget_exhausted"])
+            self.assertEqual(lineage["final_champion_id"], "gen-1-cand-1")
+            self.assertLessEqual(lineage["cumulative_cost_usd"], 1.25)
+            self.assertAlmostEqual(lineage["cumulative_cost_usd"], 1.20, places=5)
 
 
 if __name__ == "__main__":
