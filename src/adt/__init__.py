@@ -1,3 +1,3 @@
-"""agent-decision-tree: decoupled behavior-decision-tree multi-agent engine."""
+"""agent-decision-tree: zero-dependency white-box self-evolving decision-tree engine."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"

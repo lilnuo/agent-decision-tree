@@ -199,3 +199,19 @@
 - **零人工干预真 API 首秀（`examples/issue_triage`, `30 train / 20 held-out`, 7分51秒）**：
   - 决策树自主走完 `Gen 0 → Gen 3`：盲测 Held-Out 得分 **`35.0% -> 95.0%`**（4 字段全对率 **`0.0% -> 90.0%`**），第 2 代自己从第 1 代被拦截的回滚经验里学会紧缩 SOP，第 3 代自己把 `classifier` 降级为 `fast` 模型（延迟 **`-30.9%`**、重模型 Token **`-38.5%`**），`OVERFIT=False`；
   - 顺手修掉首跑暴露的 `pareto_compare` 两处阈值边界并补单测，总单测达 **`86/86`**，同步重塑 `README.md` 首屏。
+
+---
+
+## 2027-01-02
+
+### Phase 18：挥刀瘦身 `v0.8.0`——All-in 白盒自进化引擎 + 真实美元成本帕累托（`op-0022`）
+- **审计拍板（Option A）**：确认旧版 `reflector.py`/`evolver.py` 与 `auto_evolve.py` 重复躺尸、`pr_review.py` 完全未接决策树内核，且 `v0.7.0` `Gen 3` 虽降了重模型 Token 但总 Token 暴涨至 `114,004`（Train `+205.4%`）。基于 `origin/main` 拉出干净分支 `feat/v0.8.0-refocus-self-evolving-engine`，保留原 `feat/v0.7.2-pr-review-pros-cons` 不动。
+- **核心落地**：
+  1. 清理 7 个冗余/跑题文件（`reflector.py`、`evolver.py`、`pr_review.py` 及对应单测/工作流），移除 `reflect` / `evolve` / `review-pr` 子命令，净减 `1,889` 行；
+  2. 将 `GatewayRouter` 与真实 USD 成本定价（`--providers` / `--gateway-strategy` / `--tier-prices`）接进 `auto_evolve.py` 与 `adt evolve-loop`，升级 `pareto_compare` 支持美元成本择优与 Token 防爆上限，`EVOLUTION_REPORT.md` 新增 `Cost (USD)` 列；
+  3. 双语 README 诚实补记 `v0.7.0` `Gen 3` 总 Token 异常注记（不动原始 JSON、不虚构新 `live_api` 数字），将仓库审计/MCP/`memory` 清晰定位为可选扩展。
+- **验证**：`83/83` 单测全绿，5 套 CI 确定性回归门禁全部 `100.0%`；待配置 `ADT_API_KEY` 后补跑 `examples/issue_triage_strong_baseline` 真实美元帕累托实测。
+
+### Phase 19：强基线真实美元帕累托实测收口（`op-0023`）
+- **排雷修复**：首跑发现并修掉 3 个真实使用痛点——零依赖自动加载 `.env`（不覆盖已有变量）、macOS Python 3.12 CA 证书兜底（强制 `CERT_REQUIRED`）、Gen 0 全调用失败立即抛错不再盲调 Mutator。
+- **反稻草人实测（`examples/issue_triage_strong_baseline`, `30/20`, 14m50s）**：手写 3 阶段全 `strong` 基线（起点 `95.0%/85.0%`, `$3.05100`）经 3 代进化后，Gen 1 细化 `severity_assessor` 推升盲测至 `100.0%/100.0%`，Gen 2 删节点掉分回滚，Gen 3 读取回滚经验改把 `policy_verifier` 降级为 `balanced`，最终盲测稳守 **`100.0%/100.0%`**、成本 **`$2.14844`（`-29.6%`）**、总 Token **`-3.6%`**、重模型 Token **`-39.0%`**、延迟微升 `+4.8%`、`OVERFIT=False`。

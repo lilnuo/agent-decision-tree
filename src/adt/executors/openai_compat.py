@@ -14,6 +14,7 @@ from typing import Any
 from adt.executors.base import ExecutorResult
 from adt.executors.host_bridge import _summarize_blackboard
 from adt.gateway.router import GatewayRouter, ProviderProfile, RoutingRequest
+from adt.utils.paths import build_ssl_context
 from adt.utils.prompts import load_node_prompt
 
 _JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL | re.IGNORECASE)
@@ -183,7 +184,7 @@ class OpenAICompatExecutor:
             headers=headers,
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with urllib.request.urlopen(req, timeout=timeout_s, context=build_ssl_context()) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def _call_sync(self, model: str, messages: list[dict[str, str]], timeout_s: float) -> dict[str, Any]:

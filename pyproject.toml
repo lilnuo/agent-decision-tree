@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-decision-tree"
-version = "0.7.0"
-description = "Zero-dependency behavior-decision-tree orchestration, MCP server, and multi-provider LLM gateway for controlled repo analysis and bug-fix workflows."
+version = "0.8.0"
+description = "Zero-dependency self-evolving Agent decision-tree engine with white-box YAML+Markdown genomes, Train/Held-Out Pareto cost optimization, and multi-provider LLM gateway."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
-keywords = ["ai-agents", "behavior-tree", "mcp", "llm-gateway", "code-analysis"]
+keywords = ["ai-agents", "decision-tree", "self-evolving", "behavior-tree", "pareto-optimization", "llm-gateway"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

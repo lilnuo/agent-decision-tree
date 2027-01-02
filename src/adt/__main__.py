@@ -1,4 +1,4 @@
-"""CLI entry point for agent-decision-tree (init / serve-mcp / run / resume / bench / compare)."""
+"""CLI entry point for agent-decision-tree (evolve-loop / bench / compare / optional repo-audit, MCP & memory)."""
 
 from __future__ import annotations
 
@@ -12,22 +12,19 @@ from adt.engine.memory import MemoryProtectionError, RepoMemoryStore, VALID_MEMO
 from adt.engine.session import HostSessionStore, build_resume_hint
 from adt.tools.repo_tools import git_head_sha
 from adt.engine.tree_engine import BehaviorTreeEngine
-from adt.evolution.auto_evolve import run_evolution_loop
+from adt.evolution.auto_evolve import parse_tier_prices, run_evolution_loop
 from adt.evolution.benchmark import run_benchmark_suite
 from adt.evolution.comparator import generate_comparison_markdown
-from adt.evolution.evolver import run_evolution_cycle
 from adt.evolution.gateway_benchmark import (
     generate_gateway_comparison_markdown,
     run_gateway_benchmark_suite,
 )
-from adt.evolution.reflector import reflect_on_run
 from adt.executors.base import NodeExecutor
 from adt.executors.host_bridge import HostBridgeExecutor
 from adt.executors.local_deterministic import LocalDeterministicExecutor
 from adt.executors.openai_compat import OpenAICompatExecutor
 from adt.mcp.server import run_stdio_server
-from adt.pr_review import post_github_pr_comment, resolve_github_pr_number, review_pr
-from adt.utils.paths import init_workspace, resolve_default_tree
+from adt.utils.paths import init_workspace, load_dotenv_if_present, resolve_default_tree
 
 
 def _build_executor(
@@ -53,7 +50,15 @@ def _build_executor(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="adt", description="agent-decision-tree CLI")
+    # Load `.env` before constructing argparse so env-based defaults pick it up.
+    load_dotenv_if_present()
+    parser = argparse.ArgumentParser(
+        prog="adt",
+        description=(
+            "agent-decision-tree CLI — white-box self-evolving decision-tree engine "
+            "(primary: `evolve-loop`; optional extensions: repo-audit `run`, `serve-mcp`, `memory`)"
+        ),
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_init = sub.add_parser(
@@ -136,29 +141,6 @@ def main(argv: list[str] | None = None) -> int:
     p_gw_cmp.add_argument("--run-b", required=True, help="Candidate gateway run JSON")
     p_gw_cmp.add_argument("--out", required=True, help="Output comparison Markdown path")
 
-    p_reflect = sub.add_parser(
-        "reflect",
-        help="Self-review a real benchmark run JSON and decide auto_iterate vs need_user_direction",
-    )
-    p_reflect.add_argument("--run", required=True, help="Run JSON to self-review")
-    p_reflect.add_argument("--baseline", default=None, help="Optional baseline run JSON for divergence check")
-    p_reflect.add_argument("--config", default=None, help="Target YAML config (tree.yaml or providers.yaml)")
-    p_reflect.add_argument("--experience", default="archive/experience_log.jsonl", help="Experience log JSONL path")
-
-    p_evolve = sub.add_parser(
-        "evolve",
-        help="Run self-review -> auto-iterate clear fixes or pause with direction options -> guardrail & Experience Log",
-    )
-    p_evolve.add_argument("--run", required=True, help="Base run JSON to evolve from")
-    p_evolve.add_argument("--config", required=True, help="Target YAML config (tree.yaml or providers.yaml)")
-    p_evolve.add_argument("--suite", required=True, help="Immutable benchmark suite JSON")
-    p_evolve.add_argument("--baseline", default=None, help="Optional prior baseline run JSON for divergence check")
-    p_evolve.add_argument("--choose", default=None, help="Explicit option_id chosen by user after direction pause")
-    p_evolve.add_argument("--out-dir", default="archive/experiments", help="Directory for candidate config & comparison")
-    p_evolve.add_argument("--experience", default="archive/experience_log.jsonl", help="Experience log JSONL path")
-    p_evolve.add_argument("--executor", default="local", choices=["local", "host", "api"])
-    p_evolve.add_argument("--apply", action="store_true", help="Apply promoted candidate back to live config")
-
     p_eloop = sub.add_parser(
         "evolve-loop",
         help="Run autonomous multi-generation LLM-driven decision-tree evolution with Train/Held-Out Pareto selection",
@@ -173,6 +155,18 @@ def main(argv: list[str] | None = None) -> int:
     p_eloop.add_argument("--model-strong", default=None, help="Strong-tier model ID")
     p_eloop.add_argument("--mutator-model", default=None, help="Model ID for the LLM Reflector/Mutator (defaults to strong)")
     p_eloop.add_argument("--base-url", default=os.environ.get("ADT_BASE_URL") or os.environ.get("DEEPSEEK_BASE_URL", "https://api.openai.com/v1"), help="OpenAI-compatible base URL")
+    p_eloop.add_argument("--providers", default=None, help="Optional providers.yaml to route evolution calls through GatewayRouter with real USD cost tracking")
+    p_eloop.add_argument(
+        "--gateway-strategy",
+        default="gated_effective_cost",
+        choices=["gated_effective_cost", "naive_cheapest"],
+        help="Gateway routing strategy when --providers is set",
+    )
+    p_eloop.add_argument(
+        "--tier-prices",
+        default=None,
+        help="Optional JSON map of tier/model -> [input_per_1m_usd, output_per_1m_usd] for single-endpoint USD Pareto",
+    )
     p_eloop.add_argument("--concurrency", type=int, default=4, help="Max concurrent LLM calls during split evaluation")
     p_eloop.add_argument("--timeout-s", type=float, default=90.0, help="Per-call timeout in seconds")
 
@@ -217,32 +211,6 @@ def main(argv: list[str] | None = None) -> int:
     p_mem_src.add_argument("--revision", default=None, help="Optional revision filter")
     p_mem_src.add_argument("--namespace", default=None, help="Optional namespace filter")
     p_mem_src.add_argument("--memory-dir", default=".adt/memory", help="Directory for persisted memory files")
-
-    p_pr = sub.add_parser(
-        "review-pr",
-        help="Run automated PR review with secret gates, durable repo memory recall, and optional GitHub comment posting",
-    )
-    p_pr.add_argument("--repo", default=".", help="Target repository path")
-    p_pr.add_argument("--base", default=None, help="Base git ref (e.g. origin/main)")
-    p_pr.add_argument("--head", default="HEAD", help="Head git ref (default: HEAD)")
-    p_pr.add_argument("--tree", default="config/tree.yaml", help="Path to tree YAML")
-    p_pr.add_argument("--executor", default="local", choices=["local", "api"])
-    p_pr.add_argument("--providers", default=None, help="Optional providers.yaml for multi-provider routing")
-    p_pr.add_argument(
-        "--gateway-strategy",
-        default="gated_effective_cost",
-        choices=["gated_effective_cost", "naive_cheapest"],
-    )
-    p_pr.add_argument("--memory-dir", default=".adt/memory", help="Durable repo memory directory")
-    p_pr.add_argument("--namespace", default=None, help="Optional explicit memory namespace")
-    p_pr.add_argument("--pr-title", default="", help="Optional Pull Request title")
-    p_pr.add_argument("--out", default=None, help="Optional file path to write Markdown review report")
-    p_pr.add_argument("--json-out", default=None, help="Optional file path to write JSON review report")
-    p_pr.add_argument("--post-comment", action="store_true", help="Post or update idempotent GitHub PR comment")
-    p_pr.add_argument("--github-repo", default=None, help="GitHub repo slug 'owner/repo' (defaults to $GITHUB_REPOSITORY)")
-    p_pr.add_argument("--pr-number", type=int, default=None, help="PR number (defaults to $PR_NUMBER or $GITHUB_EVENT_PATH)")
-    p_pr.add_argument("--fail-on-secrets", action="store_true", help="Exit with code 2 if secret exposure is detected")
-
 
     args = parser.parse_args(argv)
 
@@ -382,36 +350,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Wrote gateway comparison report to {Path(args.out)}")
         return 0
 
-    if args.cmd == "reflect":
-        report = reflect_on_run(
-            run_path=args.run,
-            baseline_path=args.baseline,
-            config_path=args.config,
-            experience_log_path=args.experience,
-        )
-        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
-        return 0
-
-    if args.cmd == "evolve":
-        result = asyncio.run(
-            run_evolution_cycle(
-                run_path=args.run,
-                config_path=args.config,
-                benchmark_path=args.suite,
-                baseline_path=args.baseline,
-                chosen_option_id=args.choose,
-                out_dir=args.out_dir,
-                experience_log_path=args.experience,
-                executor=_build_executor(args.executor),
-                apply_live=args.apply,
-            )
-        )
-        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
-        return 0
-
     if args.cmd == "evolve-loop":
         api_key = os.environ.get("ADT_API_KEY") or os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
-        if not api_key:
+        if not api_key and not args.providers:
             raise RuntimeError("API key required: export ADT_API_KEY (or DEEPSEEK_API_KEY / OPENAI_API_KEY)")
         tiers = {
             "fast": args.model_fast or args.model,
@@ -419,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
             "strong": args.model_strong or args.model,
         }
         mut_model = args.mutator_model or tiers["strong"]
+        parsed_prices = parse_tier_prices(args.tier_prices) if args.tier_prices else None
         lineage = asyncio.run(
             run_evolution_loop(
                 task_dir=args.task_dir,
@@ -431,6 +373,9 @@ def main(argv: list[str] | None = None) -> int:
                 base_url=args.base_url,
                 concurrency=args.concurrency,
                 timeout_s=args.timeout_s,
+                providers_path=args.providers,
+                gateway_strategy=args.gateway_strategy,
+                tier_prices=parsed_prices,
             )
         )
         summary_out = {
@@ -438,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
             "final_champion_id": lineage["final_champion_id"],
             "champion_dir": lineage["champion_dir"],
             "report_md": str(Path(args.out_dir) / "EVOLUTION_REPORT.md"),
+            "pricing_enabled": lineage.get("pricing_enabled", False),
             "champion_curve": [
                 {
                     "gen": c["generation"],
@@ -446,6 +392,18 @@ def main(argv: list[str] | None = None) -> int:
                     "test_score": c["test_summary"]["avg_score"],
                     "test_pass_rate": c["test_summary"]["pass_rate"],
                     "total_tokens": c["train_summary"]["total_tokens"] + c["test_summary"]["total_tokens"],
+                    "total_cost_usd": (
+                        round(
+                            float(c["train_summary"]["total_cost_usd"] or 0.0)
+                            + float(c["test_summary"]["total_cost_usd"] or 0.0),
+                            6,
+                        )
+                        if (
+                            c["train_summary"].get("total_cost_usd") is not None
+                            or c["test_summary"].get("total_cost_usd") is not None
+                        )
+                        else None
+                    ),
                     "overfit_warning": c["overfit_warning"],
                 }
                 for c in lineage["champion_history"]
@@ -518,52 +476,6 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps({"source_doc": args.source_doc, "count": len(items), "memories": items}, ensure_ascii=False, indent=2))
             return 0
-
-    if args.cmd == "review-pr":
-        result = asyncio.run(
-            review_pr(
-                repo_path=args.repo,
-                base_ref=args.base,
-                head_ref=args.head,
-                tree_path=args.tree,
-                executor=_build_executor(
-                    args.executor,
-                    providers_path=args.providers,
-                    gateway_strategy=args.gateway_strategy,
-                ),
-                memory_dir=args.memory_dir,
-                namespace=args.namespace,
-                pr_title=args.pr_title,
-            )
-        )
-        if args.out:
-            out_path = Path(args.out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(result["markdown"], encoding="utf-8")
-        if args.json_out:
-            json_path = Path(args.json_out)
-            json_path.parent.mkdir(parents=True, exist_ok=True)
-            json_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-        if args.post_comment:
-            repo_slug = args.github_repo or os.environ.get("GITHUB_REPOSITORY", "")
-            pr_num = resolve_github_pr_number(explicit_pr_number=args.pr_number)
-            token = os.environ.get("GITHUB_TOKEN", "")
-            if not repo_slug or pr_num is None or not token:
-                print(
-                    json.dumps(
-                        {
-                            "error": "Missing --github-repo/$GITHUB_REPOSITORY, --pr-number/$GITHUB_EVENT_PATH, or $GITHUB_TOKEN for --post-comment"
-                        },
-                        ensure_ascii=False,
-                    )
-                )
-                return 2
-            comment_res = post_github_pr_comment(repo_slug, pr_num, result["markdown"], token)
-            result["github_comment"] = comment_res
-        print(result["markdown"])
-        if args.fail_on_secrets and result.get("security_blocked"):
-            return 2
-        return 0
 
     return 1
 
