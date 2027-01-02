@@ -245,3 +245,12 @@
   - 运行时动态升档在 `incident_classifier` / `tech_triager` / `incident_commander` 均有真实触发；
   - 终版 `gen-3-cand-2`：Held-Out **`98.4%/94.0% → 98.8%/98.0%`**，重模型 Token **`-51.9%`**，含缓存 USD **`$2.71173 → $1.25017`（`-53.9%`）**，延迟 `+12.6%`，`OVERFIT=False`。
 - **诚实短板**：含缓存 USD 降幅混入了网关缓存预热差（`billing_policy_checker` `$0.0093 → $0.0031/1k tok`），且 Gen 0 起点偏高（`96.4%/98.4%`）；后续可补“无缓存理论 USD”口径消除预热干扰。
+
+### Phase 24：推送 `v0.10.0` 并完成 ADT 自我进化与门禁回填（`op-0029`）
+- **发版推送**：`v0.10.0`（含双口径 USD 补丁 `cc9eea3`）合并进 `main` 并经 SSH 推送远端（`94d685e`）。
+- **自家默认树进化（`examples/self_evolve_adt/`, `12/8`, `31m08s`, `$13.767465 / $16.0`）**：
+  - ADT 自主发现出厂 `repo_mapper.md` 硬写 `referenced_files 列出 3~8 个文件` 的真实凑数缺陷，两代演进取消下限并加入中性缓存地图与有限定向取证（`2 list_dir + 2 read_file`）；
+  - Held-Out `66.0%/25.0% (2/8) → 75.0%/62.5% (5/8)`，平均延迟 `48,101 ms → 32,164 ms`（`-33.1%`），`failed_calls` `1/1 → 0/0`，`OVERFIT=False`；
+  - 双口径 USD 诚实披露真实代价：无缓存目录价 `$2.68974 → $2.86551`（`+6.5%`）、总 Token `+10.4%`、重模型 `+7.3%`（实付含缓存 `-2.7%`）；
+  - 预检另暴露 `infer_signals` 匹配中文 `"异常"` 误触发 `has_traceback=True` 的既有缺陷（待下轮修复）。
+- **门禁回填**：4 项门禁全过，已回填 `src/adt/defaults/`、`config/tree.yaml`（`0.1.2`）与 `prompts/repo_mapper.md`；`110/110` 单测 + 5 套 CI 回归门禁 `100.0%`，留本地分支 `feat/v0.11.0-self-evolve-own-tree` 待人工审阅 diff 后合并。

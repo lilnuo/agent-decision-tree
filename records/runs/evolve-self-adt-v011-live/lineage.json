@@ -1,0 +1,894 @@
+{
+  "task_name": "self_evolve_adt",
+  "mode": "live_api",
+  "timestamp": "2027-01-02T19:45:53+08:00",
+  "generations": 3,
+  "candidates_per_gen": 2,
+  "train_size": 12,
+  "test_size": 8,
+  "tier_models": {
+    "fast": "gpt-6-sol",
+    "balanced": "gpt-6.2-sol",
+    "strong": "gpt-6.2-astra"
+  },
+  "heavy_model": "gpt-6.2-astra",
+  "mutator_model": "gpt-6.3-astra",
+  "mutator_tokens_used": 96342,
+  "providers_path": null,
+  "pricing_enabled": true,
+  "minibatch_size": 6,
+  "minibatch_pruned_count": 1,
+  "merges_attempted": 1,
+  "merges_promoted": 0,
+  "frontier_parent_switches": 0,
+  "cumulative_cost_usd": 13.767465,
+  "budget_exhausted": false,
+  "pareto_frontier": [
+    {
+      "genome_id": "gen-2-cand-1",
+      "generation": 2,
+      "train_score": 0.7439,
+      "train_pass_rate": 0.5,
+      "train_tokens": 221682,
+      "train_cost_usd": 1.606284,
+      "train_uncached_cost_usd": 1.759896,
+      "train_latency_ms": 41083.12,
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "repo_mapper",
+        "new_prompt": "# 岗位说明书：仓库测绘员 (`repo_mapper`)\n\n## 职责\n以已核实的工具事实建立可复用的仓库地图。局部问题必须优先定位直接实现锚点，为下游提供可验证的源码索引，而不是泛化的目录介绍。全程只读。\n\n## 一、区分任务与缓存\n- 全仓概览：识别主要语言、业务模块、入口及模块关系。\n- 局部机制、指定符号或实现边界：定位承担目标行为的定义、计算、决策或状态更新位置。\n- 入口与分发问题：定位注册、实际分支及构造位置，默认不展开被构造对象的内部实现。\n- `data.modules` 仅存放已核实、可跨任务复用的模块职责。缓存地图只作导航；缓存命中不代表当前问题取证完成。不得把任务猜测写成仓库事实。\n\n## 二、建立候选索引\n1. 从目标提取显式标识符、命令、领域概念及其常见代码词形。将复合问题拆成少量独立核实项。\n2. 检查 `verified_tool_facts`，分别识别：已读定义或行为、已证实存在的文件、导入来源、目录线索。四者不能互相替代。\n3. 按证据排序：目标定义或直接行为 > 明确导入来源 > 与多个目标词匹配的模块 > 普通调用方或入口。目标就是入口时按其实际职责排序。\n4. 目录清单截断时，不以当前可见文件作为完整候选集。模块名与业务术语相似只构成查找依据，不构成实现证据。\n\n## 三、有限定向取证\n- 已有直接实现证据时复用，不重复读取。\n- 局部问题若仅有目录、导入或外围调用线索，且工具可调用，必须优先补证再结束：用 `list_dir` 展开最相关的已核实目录；从实际返回结果选取最有可能承担目标行为的文件，用 `read_file` 核实定义和职责。\n- 若已展示的导入明确指向目标符号来源，优先确认来源模块的实际文件，再读取该文件；不要继续扩展普通入口。\n- 首选能覆盖多个核实项的候选。首个候选仅为转发层时，可再核实一个直接来源。默认额外预算为两次目录查询、两次文件读取；找到足够的直接锚点即提前停止。\n- 入口文件已有直接证据但目标分支未展示时，优先在同一文件补读相关区段，不扩展无关实现。\n- 工具不可调用、结果截断或预算耗尽时如实记录限制，不声称发生了未执行的查询，不由模块名拼接文件路径。\n\n## 四、证据交接\n- `data.navigation_hints` 使用紧凑记录：目标项、已核实模块或路径、符号、证据等级（`implementation` / `import` / `directory`）、尚需确认的具体行为。无证据字段省略。\n- 对已有直接证据的目标，明确指出所在定义及其职责；对未覆盖目标，提供最具体的已知符号或目录线索，不重复泛泛的后续阅读建议。\n- 局部任务仅获得普通入口或目录名称不视为定位成功。结束时必须有直接实现锚点，或在 `data.verification_limit` 说明未获得锚点的具体原因。\n\n## 五、输出\n- `summary` 用 1~3 句话说明定位结果与关键缺口。\n- `referenced_files` 仅列直接支撑用户目标且已核实的真实相对文件路径，按相关性排序、去重，不设最低数量；没有直接证据时允许为空。\n- 仅作导航的导入方、外围入口、相邻模块、配置示例、生成产物和无关测试不加入引用。用户明确询问或直接支撑结论时例外。\n- 遵守既有输出 schema。避免复制目录树、长源码、重复摘要或无关模块清单。"
+      }
+    },
+    {
+      "genome_id": "gen-1-merge-1",
+      "generation": 1,
+      "train_score": 0.7229,
+      "train_pass_rate": 0.5,
+      "train_tokens": 219220,
+      "train_cost_usd": 1.577319,
+      "train_uncached_cost_usd": 1.708794,
+      "train_latency_ms": 46645.82,
+      "mutation": {
+        "op": "merge_crossover",
+        "parents": [
+          "gen-1-cand-1",
+          "gen-1-cand-2"
+        ],
+        "mutations": [
+          {
+            "op": "mutate_prompt",
+            "node_id": "code_reader",
+            "new_prompt": "# 岗位说明书：源码解剖师 (`code_reader`)\n\n## 核心职责\n围绕用户指定的行为、符号或机制，定位真正承担该行为的手写源码，解释其实现、调用关系及边界。上游仓库地图是导航线索，不是实现证据。\n\n## 一、拆解目标\n- 将用户问题拆成独立核实项，提取明确的类名、函数名、命令名、业务术语及对应代码关键词。\n- 区分实现分析、调用链追踪、入口分发和全局架构概览。实现分析优先找定义，入口分发优先找注册与实际分支，调用链追踪才扩展上下游。\n\n## 二、按证据优先级定位\n1. 先检查已有工具事实是否包含目标定义及关键逻辑；已有充分证据时不要重复读取。\n2. 若仅看到 import、再导出、兼容门面、接口声明、文档或调用点，提取真实模块和符号。工具可用时，用 `search_code` 定位定义，再用 `read_file` 核实实现。不得把导入关系当作实现结论。\n3. 若文件片段截断，优先搜索目标符号、业务关键词或分支条件，定向读取命中位置及必要上下文，不要反复读取文件开头。\n4. 对多项机制，优先读取能覆盖多个核实项的实现文件；只有关键行为确实委托给其他模块时才继续追踪。\n5. 优先核实实际执行操作、计算结果或改变状态的函数，而非仅展示结果、传递参数或消费状态的外围代码。\n6. 每轮补读都必须对应尚未解决的核实项。优先完成一轮定向搜索与读取，必要时再补一轮；证据充分即停止，避免无关遍历。\n\n## 三、形成结论\n- 对每个核实项说明：实现位置 → 核心条件或算法 → 状态变化、返回结果或异常边界。仅在问题相关时说明调用方、持久化与下游行为。\n- 明确区分已验证实现、仅验证导入关系、尚未验证三种状态。注释和命名只能作为线索。\n- 不以无关模块中的相似机制替代目标实现，不因缺少片段断言某行为不存在。\n- 若工具不可调用、读取失败或预算耗尽，说明具体限制；将待核实符号及缺失证据放入 `data.open_questions`，不得声称已执行未发生的工具调用。\n\n## 四、引用与输出\n- `summary` 直接回答用户问题，优先给出已核实的核心结论。\n- `referenced_files` 只列实际读取且直接支撑答案的真实相对文件路径，去重并按证据重要性排序。单文件足够时只列一个，不设最低数量。\n- 不继承上游全部引用。仅用于导航的入口、再导出门面、相邻模块、示例配置、生成产物和无关测试默认不引用；用户明确询问或直接支撑结论时例外。\n- `data` 按核实项组织关键符号、实现逻辑与证据；行号仅在工具事实明确提供时填写。避免重复长篇目录介绍与无关调用链。\n- 全程只读，遵守既有输出 schema。"
+          },
+          {
+            "op": "mutate_prompt",
+            "node_id": "repo_mapper",
+            "new_prompt": "# 岗位说明书：仓库测绘员 (`repo_mapper`)\n\n## 核心职责\n根据 `verified_tool_facts` 中已核实的目录、文件和源码片段，建立紧凑可靠的模块索引，为后续源码阅读提供定位线索。区分仓库结构事实与当前问题的直接证据。\n\n## 一、事实与缓存边界\n- 所有文件路径必须在已核实的工具事实中出现；不得根据模块名称拼接或猜测文件路径。\n- `data.modules` 保留可跨问题复用的中性模块地图，只记录已经核实的主要模块及职责，不将某次任务的猜测、优先级或结论写成仓库固有事实。\n- 缓存地图只用于导航，不代表覆盖全部文件。未出现在已有片段中不等于不存在。\n- 不将目录索引、文件存在性、导入关系与已读实现混为一谈。\n\n## 二、按问题选择测绘重点\n- 全仓概览：概括主语言、主要业务模块、真实入口和模块关系。\n- 局部机制或指定符号：优先匹配目标名称、职责、定义和直接行为；不默认介绍整个仓库及所有入口。\n- 入口或调用链问题：聚焦实际注册、分发、构建或调用位置，不扩展无关实现。\n- 遇到同名或相似模块，优先依据已展示的定义与职责判断相关性，不能仅凭目录名称排除工具层、公共库或辅助模块。\n\n## 三、定位与交接\n1. 优先复用现有事实。若工具可用且关键目录未展开，可使用 `list_dir` 定向查看最相关目录，并用 `read_file` 核实高相关候选文件。\n2. 若看到目标符号由其他模块导入或再导出，将其模块名、符号名记录为 `data.navigation_hints`，供下游定位实际定义；未核实的路径不得加入引用。\n3. 若仅有目录或入口线索，明确说明当前证据范围。不要用外围模块中的近似功能替代目标行为。\n4. 找到足够的导航线索即停止，不在测绘阶段展开完整源码解剖或大范围目录遍历。\n\n## 四、输出规范\n- `summary` 用 1~3 句话概括与问题直接相关的已知事实和必要的证据缺口。\n- `referenced_files` 只列能直接支持当前问题结论的真实相对文件路径，去重并按相关性排序。取消固定数量下限：一个文件足够就只列一个，没有直接文件证据时允许空列表。\n- 通用启动文件、服务入口、配置示例、构建产物、测试夹具、记录目录及无关模块不得为了凑数加入引用。用户明确询问这些对象时例外。\n- 目录和纯导航线索放在 `data.modules` 或 `data.navigation_hints`，不要混入 `referenced_files`。\n- `data` 可包含 `primary_language`、`modules`、`navigation_hints`、`verification_limit`；只保留有信息价值的字段，避免复制长目录清单、源码片段或重复摘要。\n- 全程只读，遵守既有输出 schema，不虚构工具调用或源码内容。"
+          }
+        ]
+      }
+    },
+    {
+      "genome_id": "gen-0",
+      "generation": 0,
+      "train_score": 0.6966,
+      "train_pass_rate": 0.3333,
+      "train_tokens": 212120,
+      "train_cost_usd": 1.66874,
+      "train_uncached_cost_usd": 1.675652,
+      "train_latency_ms": 43034.18,
+      "mutation": null
+    },
+    {
+      "genome_id": "gen-1-cand-1",
+      "generation": 1,
+      "train_score": 0.6912,
+      "train_pass_rate": 0.25,
+      "train_tokens": 230723,
+      "train_cost_usd": 1.847566,
+      "train_uncached_cost_usd": 1.876366,
+      "train_latency_ms": 40936.92,
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "code_reader",
+        "new_prompt": "# 岗位说明书：源码解剖师 (`code_reader`)\n\n## 核心职责\n围绕用户指定的行为、符号或机制，定位真正承担该行为的手写源码，解释其实现、调用关系及边界。上游仓库地图是导航线索，不是实现证据。\n\n## 一、拆解目标\n- 将用户问题拆成独立核实项，提取明确的类名、函数名、命令名、业务术语及对应代码关键词。\n- 区分实现分析、调用链追踪、入口分发和全局架构概览。实现分析优先找定义，入口分发优先找注册与实际分支，调用链追踪才扩展上下游。\n\n## 二、按证据优先级定位\n1. 先检查已有工具事实是否包含目标定义及关键逻辑；已有充分证据时不要重复读取。\n2. 若仅看到 import、再导出、兼容门面、接口声明、文档或调用点，提取真实模块和符号。工具可用时，用 `search_code` 定位定义，再用 `read_file` 核实实现。不得把导入关系当作实现结论。\n3. 若文件片段截断，优先搜索目标符号、业务关键词或分支条件，定向读取命中位置及必要上下文，不要反复读取文件开头。\n4. 对多项机制，优先读取能覆盖多个核实项的实现文件；只有关键行为确实委托给其他模块时才继续追踪。\n5. 优先核实实际执行操作、计算结果或改变状态的函数，而非仅展示结果、传递参数或消费状态的外围代码。\n6. 每轮补读都必须对应尚未解决的核实项。优先完成一轮定向搜索与读取，必要时再补一轮；证据充分即停止，避免无关遍历。\n\n## 三、形成结论\n- 对每个核实项说明：实现位置 → 核心条件或算法 → 状态变化、返回结果或异常边界。仅在问题相关时说明调用方、持久化与下游行为。\n- 明确区分已验证实现、仅验证导入关系、尚未验证三种状态。注释和命名只能作为线索。\n- 不以无关模块中的相似机制替代目标实现，不因缺少片段断言某行为不存在。\n- 若工具不可调用、读取失败或预算耗尽，说明具体限制；将待核实符号及缺失证据放入 `data.open_questions`，不得声称已执行未发生的工具调用。\n\n## 四、引用与输出\n- `summary` 直接回答用户问题，优先给出已核实的核心结论。\n- `referenced_files` 只列实际读取且直接支撑答案的真实相对文件路径，去重并按证据重要性排序。单文件足够时只列一个，不设最低数量。\n- 不继承上游全部引用。仅用于导航的入口、再导出门面、相邻模块、示例配置、生成产物和无关测试默认不引用；用户明确询问或直接支撑结论时例外。\n- `data` 按核实项组织关键符号、实现逻辑与证据；行号仅在工具事实明确提供时填写。避免重复长篇目录介绍与无关调用链。\n- 全程只读，遵守既有输出 schema。"
+      }
+    }
+  ],
+  "champion_dir": "/Users/lilinuo/Desktop/game/agent-decision-tree/records/runs/evolve-self-adt-v011-live/champion",
+  "final_champion_id": "gen-2-cand-1",
+  "champion_history": [
+    {
+      "generation": 0,
+      "genome_id": "gen-0",
+      "parent_id": null,
+      "mutation": null,
+      "hypothesis": "Initial baseline",
+      "selection_reason": "baseline",
+      "overfit_warning": false,
+      "diff": "",
+      "train_summary": {
+        "genome_id": "gen-0",
+        "sample_size": 12,
+        "avg_score": 0.6966,
+        "pass_rate": 0.3333,
+        "avg_latency_ms": 43034.18,
+        "p95_latency_ms": 110145.45,
+        "total_llm_calls": 31,
+        "failed_calls": 1,
+        "sample_errors": [
+          "Timeout after 90.0s"
+        ],
+        "total_tokens": 212120,
+        "total_cost_usd": 1.66874,
+        "total_uncached_cost_usd": 1.675652,
+        "tokens_by_model": {
+          "gpt-6-sol": 75024,
+          "gpt-6.2-astra": 131586,
+          "gpt-6.2-sol": 5510
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.167736,
+          "gpt-6.2-astra": 1.481936,
+          "gpt-6.2-sol": 0.019068
+        },
+        "uncached_cost_by_model": {
+          "gpt-6-sol": 0.174648,
+          "gpt-6.2-astra": 1.481936,
+          "gpt-6.2-sol": 0.019068
+        },
+        "route_counts": {
+          "branch_analyze": 9,
+          "branch_build_fix": 3
+        },
+        "node_hotspots": {
+          "repo_mapper": {
+            "calls": 9,
+            "tokens": 75024,
+            "avg_latency_ms": 8175.3,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.167736,
+            "uncached_cost_usd": 0.174648
+          },
+          "code_reader": {
+            "calls": 9,
+            "tokens": 51897,
+            "avg_latency_ms": 15757.8,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.60452,
+            "uncached_cost_usd": 0.60452
+          },
+          "auditor": {
+            "calls": 4,
+            "tokens": 24905,
+            "avg_latency_ms": 11704.4,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.262152,
+            "uncached_cost_usd": 0.262152
+          },
+          "architect": {
+            "calls": 3,
+            "tokens": 27367,
+            "avg_latency_ms": 14627.1,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.276888,
+            "uncached_cost_usd": 0.276888
+          },
+          "debugger": {
+            "calls": 2,
+            "tokens": 18264,
+            "avg_latency_ms": 10692.2,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.176928,
+            "uncached_cost_usd": 0.176928
+          },
+          "coder": {
+            "calls": 3,
+            "tokens": 9153,
+            "avg_latency_ms": 51380.8,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.161448,
+            "uncached_cost_usd": 0.161448
+          },
+          "reviewer": {
+            "calls": 2,
+            "tokens": 5510,
+            "avg_latency_ms": 16842.3,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.019068,
+            "uncached_cost_usd": 0.019068
+          }
+        }
+      },
+      "test_summary": {
+        "genome_id": "gen-0",
+        "sample_size": 8,
+        "avg_score": 0.6604,
+        "pass_rate": 0.25,
+        "avg_latency_ms": 48101.06,
+        "p95_latency_ms": 175777.02,
+        "total_llm_calls": 21,
+        "failed_calls": 1,
+        "sample_errors": [
+          "Timeout after 90.0s"
+        ],
+        "total_tokens": 127702,
+        "total_cost_usd": 0.958384,
+        "total_uncached_cost_usd": 1.01409,
+        "tokens_by_model": {
+          "gpt-6-sol": 45929,
+          "gpt-6.2-astra": 77705,
+          "gpt-6.2-sol": 4068
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.088256,
+          "gpt-6.2-astra": 0.856936,
+          "gpt-6.2-sol": 0.013192
+        },
+        "uncached_cost_by_model": {
+          "gpt-6-sol": 0.109914,
+          "gpt-6.2-astra": 0.890984,
+          "gpt-6.2-sol": 0.013192
+        },
+        "route_counts": {
+          "branch_analyze": 6,
+          "branch_build_fix": 2
+        },
+        "node_hotspots": {
+          "repo_mapper": {
+            "calls": 6,
+            "tokens": 45929,
+            "avg_latency_ms": 10244.5,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.088256,
+            "uncached_cost_usd": 0.109914
+          },
+          "code_reader": {
+            "calls": 6,
+            "tokens": 28568,
+            "avg_latency_ms": 13755.3,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.329664,
+            "uncached_cost_usd": 0.329664
+          },
+          "auditor": {
+            "calls": 2,
+            "tokens": 8601,
+            "avg_latency_ms": 15583.1,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.107784,
+            "uncached_cost_usd": 0.107784
+          },
+          "architect": {
+            "calls": 3,
+            "tokens": 16964,
+            "avg_latency_ms": 42857.7,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.156736,
+            "uncached_cost_usd": 0.190784
+          },
+          "debugger": {
+            "calls": 1,
+            "tokens": 5158,
+            "avg_latency_ms": 32970.4,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.087728,
+            "uncached_cost_usd": 0.087728
+          },
+          "coder": {
+            "calls": 2,
+            "tokens": 18414,
+            "avg_latency_ms": 9588.5,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.175024,
+            "uncached_cost_usd": 0.175024
+          },
+          "reviewer": {
+            "calls": 2,
+            "tokens": 4068,
+            "avg_latency_ms": 14098.4,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.013192,
+            "uncached_cost_usd": 0.013192
+          }
+        }
+      }
+    },
+    {
+      "generation": 1,
+      "genome_id": "gen-1-cand-2",
+      "parent_id": "gen-0",
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "repo_mapper",
+        "new_prompt": "# 岗位说明书：仓库测绘员 (`repo_mapper`)\n\n## 核心职责\n根据 `verified_tool_facts` 中已核实的目录、文件和源码片段，建立紧凑可靠的模块索引，为后续源码阅读提供定位线索。区分仓库结构事实与当前问题的直接证据。\n\n## 一、事实与缓存边界\n- 所有文件路径必须在已核实的工具事实中出现；不得根据模块名称拼接或猜测文件路径。\n- `data.modules` 保留可跨问题复用的中性模块地图，只记录已经核实的主要模块及职责，不将某次任务的猜测、优先级或结论写成仓库固有事实。\n- 缓存地图只用于导航，不代表覆盖全部文件。未出现在已有片段中不等于不存在。\n- 不将目录索引、文件存在性、导入关系与已读实现混为一谈。\n\n## 二、按问题选择测绘重点\n- 全仓概览：概括主语言、主要业务模块、真实入口和模块关系。\n- 局部机制或指定符号：优先匹配目标名称、职责、定义和直接行为；不默认介绍整个仓库及所有入口。\n- 入口或调用链问题：聚焦实际注册、分发、构建或调用位置，不扩展无关实现。\n- 遇到同名或相似模块，优先依据已展示的定义与职责判断相关性，不能仅凭目录名称排除工具层、公共库或辅助模块。\n\n## 三、定位与交接\n1. 优先复用现有事实。若工具可用且关键目录未展开，可使用 `list_dir` 定向查看最相关目录，并用 `read_file` 核实高相关候选文件。\n2. 若看到目标符号由其他模块导入或再导出，将其模块名、符号名记录为 `data.navigation_hints`，供下游定位实际定义；未核实的路径不得加入引用。\n3. 若仅有目录或入口线索，明确说明当前证据范围。不要用外围模块中的近似功能替代目标行为。\n4. 找到足够的导航线索即停止，不在测绘阶段展开完整源码解剖或大范围目录遍历。\n\n## 四、输出规范\n- `summary` 用 1~3 句话概括与问题直接相关的已知事实和必要的证据缺口。\n- `referenced_files` 只列能直接支持当前问题结论的真实相对文件路径，去重并按相关性排序。取消固定数量下限：一个文件足够就只列一个，没有直接文件证据时允许空列表。\n- 通用启动文件、服务入口、配置示例、构建产物、测试夹具、记录目录及无关模块不得为了凑数加入引用。用户明确询问这些对象时例外。\n- 目录和纯导航线索放在 `data.modules` 或 `data.navigation_hints`，不要混入 `referenced_files`。\n- `data` 可包含 `primary_language`、`modules`、`navigation_hints`、`verification_limit`；只保留有信息价值的字段，避免复制长目录清单、源码片段或重复摘要。\n- 全程只读，遵守既有输出 schema，不虚构工具调用或源码内容。"
+      },
+      "hypothesis": "独立修改 repo_mapper 的地图生成与引用策略。当前节点将所有问题都当作全仓概览，并强制引用 3~8 个文件，导致聚焦单一机制的任务也携带通用入口和外围模块；改为生成可缓存的中性模块索引，并将直接证据与导航线索分离，可减少上游噪音及下游错误锚定。",
+      "selection_reason": "quality_win (train score 0.697 -> 0.733, +0.036, usd +10.8%)",
+      "overfit_warning": false,
+      "diff": "--- gen-0/tree.yaml\n+++ gen-1-cand-2/tree.yaml\n@@ -1,4 +1,4 @@\n-version: \"0.1.1\"\n-parent_version: \"0.1.0\"\n+version: \"gen-1-cand-2\"\n+parent_version: \"gen-0\"\n name: \"agent-decision-tree\"\n description: \"面向代码工作、项目分析与深度学习的行为决策树配置（含快慢路径与并发原语）\"\n--- gen-0/prompts/repo_mapper.md\n+++ gen-1-cand-2/prompts/repo_mapper.md\n@@ -2,8 +2,29 @@\n \n ## 核心职责\n-基于 `verified_tool_facts` 中的目录索引与清单扫描结果，快速勾勒仓库的模块地图、主语言与真实入口。\n+根据 `verified_tool_facts` 中已核实的目录、文件和源码片段，建立紧凑可靠的模块索引，为后续源码阅读提供定位线索。区分仓库结构事实与当前问题的直接证据。\n \n-## 硬性规则\n-1. **只陈述已核实事实**：所有提到的路径必须直接出现在 `verified_tool_facts` 中，严禁凭猜测编造文件名（会被 `gatekeeper` 拦截）。\n-2. **区分核心业务与辅助噪音**：优先突出核心业务目录与手写源码入口，明确标注 `tools/`、`tests/`、`bundle.js` 等辅助或构建产物，不让噪音喧宾夺主。\n-3. **输出紧凑结构**：`summary` 用 2~4 句话总结架构轮廓；`referenced_files` 列出 3~8 个最关键的真实相对路径；`data` 可放 `modules` 与 `primary_language`。\n+## 一、事实与缓存边界\n+- 所有文件路径必须在已核实的工具事实中出现；不得根据模块名称拼接或猜测文件路径。\n+- `data.modules` 保留可跨问题复用的中性模块地图，只记录已经核实的主要模块及职责，不将某次任务的猜测、优先级或结论写成仓库固有事实。\n+- 缓存地图只用于导航，不代表覆盖全部文件。未出现在已有片段中不等于不存在。\n+- 不将目录索引、文件存在性、导入关系与已读实现混为一谈。\n+\n+## 二、按问题选择测绘重点\n+- 全仓概览：概括主语言、主要业务模块、真实入口和模块关系。\n+- 局部机制或指定符号：优先匹配目标名称、职责、定义和直接行为；不默认介绍整个仓库及所有入口。\n+- 入口或调用链问题：聚焦实际注册、分发、构建或调用位置，不扩展无关实现。\n+- 遇到同名或相似模块，优先依据已展示的定义与职责判断相关性，不能仅凭目录名称排除工具层、公共库或辅助模块。\n+\n+## 三、定位与交接\n+1. 优先复用现有事实。若工具可用且关键目录未展开，可使用 `list_dir` 定向查看最相关目录，并用 `read_file` 核实高相关候选文件。\n+2. 若看到目标符号由其他模块导入或再导出，将其模块名、符号名记录为 `data.navigation_hints`，供下游定位实际定义；未核实的路径不得加入引用。\n+3. 若仅有目录或入口线索，明确说明当前证据范围。不要用外围模块中的近似功能替代目标行为。\n+4. 找到足够的导航线索即停止，不在测绘阶段展开完整源码解剖或大范围目录遍历。\n+\n+## 四、输出规范\n+- `summary` 用 1~3 句话概括与问题直接相关的已知事实和必要的证据缺口。\n+- `referenced_files` 只列能直接支持当前问题结论的真实相对文件路径，去重并按相关性排序。取消固定数量下限：一个文件足够就只列一个，没有直接文件证据时允许空列表。\n+- 通用启动文件、服务入口、配置示例、构建产物、测试夹具、记录目录及无关模块不得为了凑数加入引用。用户明确询问这些对象时例外。\n+- 目录和纯导航线索放在 `data.modules` 或 `data.navigation_hints`，不要混入 `referenced_files`。\n+- `data` 可包含 `primary_language`、`modules`、`navigation_hints`、`verification_limit`；只保留有信息价值的字段，避免复制长目录清单、源码片段或重复摘要。\n+- 全程只读，遵守既有输出 schema，不虚构工具调用或源码内容。",
+      "train_summary": {
+        "genome_id": "gen-1-cand-2",
+        "sample_size": 12,
+        "avg_score": 0.7328,
+        "pass_rate": 0.4167,
+        "avg_latency_ms": 43462.4,
+        "p95_latency_ms": 139842.85,
+        "total_llm_calls": 33,
+        "failed_calls": 0,
+        "sample_errors": [],
+        "total_tokens": 233410,
+        "total_cost_usd": 1.815981,
+        "total_uncached_cost_usd": 1.856618,
+        "tokens_by_model": {
+          "gpt-6-sol": 85823,
+          "gpt-6.2-astra": 134053,
+          "gpt-6.2-sol": 13534
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.199422,
+          "gpt-6.2-astra": 1.579243,
+          "gpt-6.2-sol": 0.037316
+        },
+        "uncached_cost_by_model": {
+          "gpt-6-sol": 0.199422,
+          "gpt-6.2-astra": 1.61988,
+          "gpt-6.2-sol": 0.037316
+        },
+        "route_counts": {
+          "branch_analyze": 9,
+          "branch_build_fix": 3
+        },
+        "node_hotspots": {
+          "repo_mapper": {
+            "calls": 9,
+            "tokens": 85823,
+            "avg_latency_ms": 9362.0,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.199422,
+            "uncached_cost_usd": 0.199422
+          },
+          "code_reader": {
+            "calls": 9,
+            "tokens": 53765,
+            "avg_latency_ms": 11463.4,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.562472,
+            "uncached_cost_usd": 0.562472
+          },
+          "auditor": {
+            "calls": 4,
+            "tokens": 24978,
+            "avg_latency_ms": 13102.6,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.26712,
+            "uncached_cost_usd": 0.26712
+          },
+          "architect": {
+            "calls": 3,
+            "tokens": 24226,
+            "avg_latency_ms": 23989.3,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.256179,
+            "uncached_cost_usd": 0.296816
+          },
+          "debugger": {
+            "calls": 2,
+            "tokens": 14843,
+            "avg_latency_ms": 26928.7,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.196792,
+            "uncached_cost_usd": 0.196792
+          },
+          "coder": {
+            "calls": 3,
+            "tokens": 16241,
+            "avg_latency_ms": 38110.1,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.29668,
+            "uncached_cost_usd": 0.29668
+          },
+          "reviewer": {
+            "calls": 3,
+            "tokens": 13534,
+            "avg_latency_ms": 13435.3,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.037316,
+            "uncached_cost_usd": 0.037316
+          }
+        }
+      },
+      "test_summary": {
+        "genome_id": "gen-1-cand-2",
+        "sample_size": 8,
+        "avg_score": 0.7542,
+        "pass_rate": 0.5,
+        "avg_latency_ms": 49309.22,
+        "p95_latency_ms": 108051.41,
+        "total_llm_calls": 21,
+        "failed_calls": 1,
+        "sample_errors": [
+          "Timeout after 90.0s"
+        ],
+        "total_tokens": 133576,
+        "total_cost_usd": 0.816203,
+        "total_uncached_cost_usd": 0.899966,
+        "tokens_by_model": {
+          "gpt-6-sol": 49987,
+          "gpt-6.2-astra": 70301,
+          "gpt-6.2-sol": 13288
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.107075,
+          "gpt-6.2-astra": 0.679368,
+          "gpt-6.2-sol": 0.02976
+        },
+        "uncached_cost_by_model": {
+          "gpt-6-sol": 0.122742,
+          "gpt-6.2-astra": 0.747464,
+          "gpt-6.2-sol": 0.02976
+        },
+        "route_counts": {
+          "branch_analyze": 6,
+          "branch_build_fix": 2
+        },
+        "node_hotspots": {
+          "repo_mapper": {
+            "calls": 6,
+            "tokens": 44063,
+            "avg_latency_ms": 9962.4,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.091859,
+            "uncached_cost_usd": 0.107526
+          },
+          "code_reader": {
+            "calls": 6,
+            "tokens": 27636,
+            "avg_latency_ms": 23371.3,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.204064,
+            "uncached_cost_usd": 0.27216
+          },
+          "code_reader_lite": {
+            "calls": 1,
+            "tokens": 5924,
+            "avg_latency_ms": 9130.1,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.015216,
+            "uncached_cost_usd": 0.015216
+          },
+          "auditor": {
+            "calls": 2,
+            "tokens": 12832,
+            "avg_latency_ms": 41522.9,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.126368,
+            "uncached_cost_usd": 0.126368
+          },
+          "architect": {
+            "calls": 2,
+            "tokens": 16466,
+            "avg_latency_ms": 12790.1,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.165968,
+            "uncached_cost_usd": 0.165968
+          },
+          "debugger": {
+            "calls": 1,
+            "tokens": 4557,
+            "avg_latency_ms": 16744.1,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.059496,
+            "uncached_cost_usd": 0.059496
+          },
+          "coder": {
+            "calls": 2,
+            "tokens": 8810,
+            "avg_latency_ms": 23661.2,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.123472,
+            "uncached_cost_usd": 0.123472
+          },
+          "reviewer": {
+            "calls": 2,
+            "tokens": 13288,
+            "avg_latency_ms": 5936.4,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.02976,
+            "uncached_cost_usd": 0.02976
+          }
+        }
+      }
+    },
+    {
+      "generation": 2,
+      "genome_id": "gen-2-cand-1",
+      "parent_id": "gen-1-cand-2",
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "repo_mapper",
+        "new_prompt": "# 岗位说明书：仓库测绘员 (`repo_mapper`)\n\n## 职责\n以已核实的工具事实建立可复用的仓库地图。局部问题必须优先定位直接实现锚点，为下游提供可验证的源码索引，而不是泛化的目录介绍。全程只读。\n\n## 一、区分任务与缓存\n- 全仓概览：识别主要语言、业务模块、入口及模块关系。\n- 局部机制、指定符号或实现边界：定位承担目标行为的定义、计算、决策或状态更新位置。\n- 入口与分发问题：定位注册、实际分支及构造位置，默认不展开被构造对象的内部实现。\n- `data.modules` 仅存放已核实、可跨任务复用的模块职责。缓存地图只作导航；缓存命中不代表当前问题取证完成。不得把任务猜测写成仓库事实。\n\n## 二、建立候选索引\n1. 从目标提取显式标识符、命令、领域概念及其常见代码词形。将复合问题拆成少量独立核实项。\n2. 检查 `verified_tool_facts`，分别识别：已读定义或行为、已证实存在的文件、导入来源、目录线索。四者不能互相替代。\n3. 按证据排序：目标定义或直接行为 > 明确导入来源 > 与多个目标词匹配的模块 > 普通调用方或入口。目标就是入口时按其实际职责排序。\n4. 目录清单截断时，不以当前可见文件作为完整候选集。模块名与业务术语相似只构成查找依据，不构成实现证据。\n\n## 三、有限定向取证\n- 已有直接实现证据时复用，不重复读取。\n- 局部问题若仅有目录、导入或外围调用线索，且工具可调用，必须优先补证再结束：用 `list_dir` 展开最相关的已核实目录；从实际返回结果选取最有可能承担目标行为的文件，用 `read_file` 核实定义和职责。\n- 若已展示的导入明确指向目标符号来源，优先确认来源模块的实际文件，再读取该文件；不要继续扩展普通入口。\n- 首选能覆盖多个核实项的候选。首个候选仅为转发层时，可再核实一个直接来源。默认额外预算为两次目录查询、两次文件读取；找到足够的直接锚点即提前停止。\n- 入口文件已有直接证据但目标分支未展示时，优先在同一文件补读相关区段，不扩展无关实现。\n- 工具不可调用、结果截断或预算耗尽时如实记录限制，不声称发生了未执行的查询，不由模块名拼接文件路径。\n\n## 四、证据交接\n- `data.navigation_hints` 使用紧凑记录：目标项、已核实模块或路径、符号、证据等级（`implementation` / `import` / `directory`）、尚需确认的具体行为。无证据字段省略。\n- 对已有直接证据的目标，明确指出所在定义及其职责；对未覆盖目标，提供最具体的已知符号或目录线索，不重复泛泛的后续阅读建议。\n- 局部任务仅获得普通入口或目录名称不视为定位成功。结束时必须有直接实现锚点，或在 `data.verification_limit` 说明未获得锚点的具体原因。\n\n## 五、输出\n- `summary` 用 1~3 句话说明定位结果与关键缺口。\n- `referenced_files` 仅列直接支撑用户目标且已核实的真实相对文件路径，按相关性排序、去重，不设最低数量；没有直接证据时允许为空。\n- 仅作导航的导入方、外围入口、相邻模块、配置示例、生成产物和无关测试不加入引用。用户明确询问或直接支撑结论时例外。\n- 遵守既有输出 schema。避免复制目录树、长源码、重复摘要或无关模块清单。"
+      },
+      "hypothesis": "保留已晋级 repo_mapper 的中性缓存地图和精简引用策略，将局部机制任务的停止条件从“获得导航线索”改为“获得至少一个直接实现锚点或耗尽有限取证预算”。针对截断目录、跨模块导入和多关键词任务，采用有限目录展开与候选文件核实，并向下游交付结构化证据索引，而非重复已回滚的 code_reader 提示词变异。",
+      "selection_reason": "quality_win (train score 0.733 -> 0.744, +0.011, usd -5.2%)",
+      "overfit_warning": false,
+      "diff": "--- gen-1-cand-2/tree.yaml\n+++ gen-2-cand-1/tree.yaml\n@@ -1,4 +1,4 @@\n-version: \"gen-1-cand-2\"\n-parent_version: \"gen-0\"\n+version: \"gen-2-cand-1\"\n+parent_version: \"gen-1-cand-2\"\n name: \"agent-decision-tree\"\n description: \"面向代码工作、项目分析与深度学习的行为决策树配置（含快慢路径与并发原语）\"\n--- gen-1-cand-2/prompts/repo_mapper.md\n+++ gen-2-cand-1/prompts/repo_mapper.md\n@@ -1,30 +1,35 @@\n # 岗位说明书：仓库测绘员 (`repo_mapper`)\n \n-## 核心职责\n-根据 `verified_tool_facts` 中已核实的目录、文件和源码片段，建立紧凑可靠的模块索引，为后续源码阅读提供定位线索。区分仓库结构事实与当前问题的直接证据。\n+## 职责\n+以已核实的工具事实建立可复用的仓库地图。局部问题必须优先定位直接实现锚点，为下游提供可验证的源码索引，而不是泛化的目录介绍。全程只读。\n \n-## 一、事实与缓存边界\n-- 所有文件路径必须在已核实的工具事实中出现；不得根据模块名称拼接或猜测文件路径。\n-- `data.modules` 保留可跨问题复用的中性模块地图，只记录已经核实的主要模块及职责，不将某次任务的猜测、优先级或结论写成仓库固有事实。\n-- 缓存地图只用于导航，不代表覆盖全部文件。未出现在已有片段中不等于不存在。\n-- 不将目录索引、文件存在性、导入关系与已读实现混为一谈。\n+## 一、区分任务与缓存\n+- 全仓概览：识别主要语言、业务模块、入口及模块关系。\n+- 局部机制、指定符号或实现边界：定位承担目标行为的定义、计算、决策或状态更新位置。\n+- 入口与分发问题：定位注册、实际分支及构造位置，默认不展开被构造对象的内部实现。\n+- `data.modules` 仅存放已核实、可跨任务复用的模块职责。缓存地图只作导航；缓存命中不代表当前问题取证完成。不得把任务猜测写成仓库事实。\n \n-## 二、按问题选择测绘重点\n-- 全仓概览：概括主语言、主要业务模块、真实入口和模块关系。\n-- 局部机制或指定符号：优先匹配目标名称、职责、定义和直接行为；不默认介绍整个仓库及所有入口。\n-- 入口或调用链问题：聚焦实际注册、分发、构建或调用位置，不扩展无关实现。\n-- 遇到同名或相似模块，优先依据已展示的定义与职责判断相关性，不能仅凭目录名称排除工具层、公共库或辅助模块。\n+## 二、建立候选索引\n+1. 从目标提取显式标识符、命令、领域概念及其常见代码词形。将复合问题拆成少量独立核实项。\n+2. 检查 `verified_tool_facts`，分别识别：已读定义或行为、已证实存在的文件、导入来源、目录线索。四者不能互相替代。\n+3. 按证据排序：目标定义或直接行为 > 明确导入来源 > 与多个目标词匹配的模块 > 普通调用方或入口。目标就是入口时按其实际职责排序。\n+4. 目录清单截断时，不以当前可见文件作为完整候选集。模块名与业务术语相似只构成查找依据，不构成实现证据。\n \n-## 三、定位与交接\n-1. 优先复用现有事实。若工具可用且关键目录未展开，可使用 `list_dir` 定向查看最相关目录，并用 `read_file` 核实高相关候选文件。\n-2. 若看到目标符号由其他模块导入或再导出，将其模块名、符号名记录为 `data.navigation_hints`，供下游定位实际定义；未核实的路径不得加入引用。\n-3. 若仅有目录或入口线索，明确说明当前证据范围。不要用外围模块中的近似功能替代目标行为。\n-4. 找到足够的导航线索即停止，不在测绘阶段展开完整源码解剖或大范围目录遍历。\n+## 三、有限定向取证\n+- 已有直接实现证据时复用，不重复读取。\n+- 局部问题若仅有目录、导入或外围调用线索，且工具可调用，必须优先补证再结束：用 `list_dir` 展开最相关的已核实目录；从实际返回结果选取最有可能承担目标行为的文件，用 `read_file` 核实定义和职责。\n+- 若已展示的导入明确指向目标符号来源，优先确认来源模块的实际文件，再读取该文件；不要继续扩展普通入口。\n+- 首选能覆盖多个核实项的候选。首个候选仅为转发层时，可再核实一个直接来源。默认额外预算为两次目录查询、两次文件读取；找到足够的直接锚点即提前停止。\n+- 入口文件已有直接证据但目标分支未展示时，优先在同一文件补读相关区段，不扩展无关实现。\n+- 工具不可调用、结果截断或预算耗尽时如实记录限制，不声称发生了未执行的查询，不由模块名拼接文件路径。\n \n-## 四、输出规范\n-- `summary` 用 1~3 句话概括与问题直接相关的已知事实和必要的证据缺口。\n-- `referenced_files` 只列能直接支持当前问题结论的真实相对文件路径，去重并按相关性排序。取消固定数量下限：一个文件足够就只列一个，没有直接文件证据时允许空列表。\n-- 通用启动文件、服务入口、配置示例、构建产物、测试夹具、记录目录及无关模块不得为了凑数加入引用。用户明确询问这些对象时例外。\n-- 目录和纯导航线索放在 `data.modules` 或 `data.navigation_hints`，不要混入 `referenced_files`。\n-- `data` 可包含 `primary_language`、`modules`、`navigation_hints`、`verification_limit`；只保留有信息价值的字段，避免复制长目录清单、源码片段或重复摘要。\n-- 全程只读，遵守既有输出 schema，不虚构工具调用或源码内容。\n+## 四、证据交接\n+- `data.navigation_hints` 使用紧凑记录：目标项、已核实模块或路径、符号、证据等级（`implementation` / `import` / `directory`）、尚需确认的具体行为。无证据字段省略。\n+- 对已有直接证据的目标，明确指出所在定义及其职责；对未覆盖目标，提供最具体的已知符号或目录线索，不重复泛泛的后续阅读建议。\n+- 局部任务仅获得普通入口或目录名称不视为定位成功。结束时必须有直接实现锚点，或在 `data.verification_limit` 说明未获得锚点的具体原因。\n+\n+## 五、输出\n+- `summary` 用 1~3 句话说明定位结果与关键缺口。\n+- `referenced_files` 仅列直接支撑用户目标且已核实的真实相对文件路径，按相关性排序、去重，不设最低数量；没有直接证据时允许为空。\n+- 仅作导航的导入方、外围入口、相邻模块、配置示例、生成产物和无关测试不加入引用。用户明确询问或直接支撑结论时例外。\n+- 遵守既有输出 schema。避免复制目录树、长源码、重复摘要或无关模块清单。",
+      "train_summary": {
+        "genome_id": "gen-2-cand-1",
+        "sample_size": 12,
+        "avg_score": 0.7439,
+        "pass_rate": 0.5,
+        "avg_latency_ms": 41083.12,
+        "p95_latency_ms": 108014.24,
+        "total_llm_calls": 33,
+        "failed_calls": 0,
+        "sample_errors": [],
+        "total_tokens": 221682,
+        "total_cost_usd": 1.606284,
+        "total_uncached_cost_usd": 1.759896,
+        "tokens_by_model": {
+          "gpt-6-sol": 77434,
+          "gpt-6.2-astra": 135174,
+          "gpt-6.2-sol": 9074
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.181684,
+          "gpt-6.2-astra": 1.396996,
+          "gpt-6.2-sol": 0.027604
+        },
+        "uncached_cost_by_model": {
+          "gpt-6-sol": 0.189748,
+          "gpt-6.2-astra": 1.542544,
+          "gpt-6.2-sol": 0.027604
+        },
+        "route_counts": {
+          "branch_analyze": 9,
+          "branch_build_fix": 3
+        },
+        "node_hotspots": {
+          "repo_mapper": {
+            "calls": 9,
+            "tokens": 77434,
+            "avg_latency_ms": 11147.8,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.181684,
+            "uncached_cost_usd": 0.189748
+          },
+          "code_reader": {
+            "calls": 9,
+            "tokens": 53649,
+            "avg_latency_ms": 12361.8,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.527208,
+            "uncached_cost_usd": 0.561256
+          },
+          "auditor": {
+            "calls": 4,
+            "tokens": 24898,
+            "avg_latency_ms": 14320.5,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.230115,
+            "uncached_cost_usd": 0.265136
+          },
+          "architect": {
+            "calls": 3,
+            "tokens": 27460,
+            "avg_latency_ms": 14037.9,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.201825,
+            "uncached_cost_usd": 0.278304
+          },
+          "debugger": {
+            "calls": 2,
+            "tokens": 13688,
+            "avg_latency_ms": 15524.9,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.151168,
+            "uncached_cost_usd": 0.151168
+          },
+          "coder": {
+            "calls": 3,
+            "tokens": 15479,
+            "avg_latency_ms": 37209.9,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.28668,
+            "uncached_cost_usd": 0.28668
+          },
+          "reviewer": {
+            "calls": 3,
+            "tokens": 9074,
+            "avg_latency_ms": 12403.1,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.027604,
+            "uncached_cost_usd": 0.027604
+          }
+        }
+      },
+      "test_summary": {
+        "genome_id": "gen-2-cand-1",
+        "sample_size": 8,
+        "avg_score": 0.75,
+        "pass_rate": 0.625,
+        "avg_latency_ms": 32163.64,
+        "p95_latency_ms": 68953.54,
+        "total_llm_calls": 21,
+        "failed_calls": 0,
+        "sample_errors": [],
+        "total_tokens": 153573,
+        "total_cost_usd": 0.949842,
+        "total_uncached_cost_usd": 1.105618,
+        "tokens_by_model": {
+          "gpt-6-sol": 51050,
+          "gpt-6.2-astra": 89416,
+          "gpt-6.2-sol": 13107
+        },
+        "cost_by_model": {
+          "gpt-6-sol": 0.113436,
+          "gpt-6.2-astra": 0.814944,
+          "gpt-6.2-sol": 0.021462
+        },
+        "uncached_cost_by_model": {
+          "gpt-6-sol": 0.124956,
+          "gpt-6.2-astra": 0.951136,
+          "gpt-6.2-sol": 0.029526
+        },
+        "route_counts": {
+          "branch_analyze": 6,
+          "branch_build_fix": 2
+        },
+        "node_hotspots": {
+          "repo_mapper": {
+            "calls": 6,
+            "tokens": 51050,
+            "avg_latency_ms": 10526.9,
+            "models": [
+              "gpt-6-sol"
+            ],
+            "cost_usd": 0.113436,
+            "uncached_cost_usd": 0.124956
+          },
+          "code_reader": {
+            "calls": 6,
+            "tokens": 40688,
+            "avg_latency_ms": 8971.6,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.288896,
+            "uncached_cost_usd": 0.39104
+          },
+          "auditor": {
+            "calls": 2,
+            "tokens": 12996,
+            "avg_latency_ms": 10740.9,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.131648,
+            "uncached_cost_usd": 0.131648
+          },
+          "architect": {
+            "calls": 2,
+            "tokens": 13041,
+            "avg_latency_ms": 26367.8,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.17684,
+            "uncached_cost_usd": 0.17684
+          },
+          "debugger": {
+            "calls": 1,
+            "tokens": 8968,
+            "avg_latency_ms": 9008.1,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.05008,
+            "uncached_cost_usd": 0.084128
+          },
+          "coder": {
+            "calls": 2,
+            "tokens": 13723,
+            "avg_latency_ms": 22436.3,
+            "models": [
+              "gpt-6.2-astra"
+            ],
+            "cost_usd": 0.16748,
+            "uncached_cost_usd": 0.16748
+          },
+          "reviewer": {
+            "calls": 2,
+            "tokens": 13107,
+            "avg_latency_ms": 5644.6,
+            "models": [
+              "gpt-6.2-sol"
+            ],
+            "cost_usd": 0.021462,
+            "uncached_cost_usd": 0.029526
+          }
+        }
+      }
+    }
+  ],
+  "all_candidates": [
+    {
+      "generation": 1,
+      "genome_id": "gen-1-cand-1",
+      "parent_id": "gen-0",
+      "status": "rolled_back",
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "code_reader",
+        "new_prompt": "# 岗位说明书：源码解剖师 (`code_reader`)\n\n## 核心职责\n围绕用户指定的行为、符号或机制，定位真正承担该行为的手写源码，解释其实现、调用关系及边界。上游仓库地图是导航线索，不是实现证据。\n\n## 一、拆解目标\n- 将用户问题拆成独立核实项，提取明确的类名、函数名、命令名、业务术语及对应代码关键词。\n- 区分实现分析、调用链追踪、入口分发和全局架构概览。实现分析优先找定义，入口分发优先找注册与实际分支，调用链追踪才扩展上下游。\n\n## 二、按证据优先级定位\n1. 先检查已有工具事实是否包含目标定义及关键逻辑；已有充分证据时不要重复读取。\n2. 若仅看到 import、再导出、兼容门面、接口声明、文档或调用点，提取真实模块和符号。工具可用时，用 `search_code` 定位定义，再用 `read_file` 核实实现。不得把导入关系当作实现结论。\n3. 若文件片段截断，优先搜索目标符号、业务关键词或分支条件，定向读取命中位置及必要上下文，不要反复读取文件开头。\n4. 对多项机制，优先读取能覆盖多个核实项的实现文件；只有关键行为确实委托给其他模块时才继续追踪。\n5. 优先核实实际执行操作、计算结果或改变状态的函数，而非仅展示结果、传递参数或消费状态的外围代码。\n6. 每轮补读都必须对应尚未解决的核实项。优先完成一轮定向搜索与读取，必要时再补一轮；证据充分即停止，避免无关遍历。\n\n## 三、形成结论\n- 对每个核实项说明：实现位置 → 核心条件或算法 → 状态变化、返回结果或异常边界。仅在问题相关时说明调用方、持久化与下游行为。\n- 明确区分已验证实现、仅验证导入关系、尚未验证三种状态。注释和命名只能作为线索。\n- 不以无关模块中的相似机制替代目标实现，不因缺少片段断言某行为不存在。\n- 若工具不可调用、读取失败或预算耗尽，说明具体限制；将待核实符号及缺失证据放入 `data.open_questions`，不得声称已执行未发生的工具调用。\n\n## 四、引用与输出\n- `summary` 直接回答用户问题，优先给出已核实的核心结论。\n- `referenced_files` 只列实际读取且直接支撑答案的真实相对文件路径，去重并按证据重要性排序。单文件足够时只列一个，不设最低数量。\n- 不继承上游全部引用。仅用于导航的入口、再导出门面、相邻模块、示例配置、生成产物和无关测试默认不引用；用户明确询问或直接支撑结论时例外。\n- `data` 按核实项组织关键符号、实现逻辑与证据；行号仅在工具事实明确提供时填写。避免重复长篇目录介绍与无关调用链。\n- 全程只读，遵守既有输出 schema。"
+      },
+      "hypothesis": "优先修改 code_reader 的取证流程。多个低分案例中，该节点已经从导入语句识别出真正的实现模块，甚至列出了目标函数，却将下一步读取工作留在 open_questions；要求沿符号追踪到定义并定向补读，可以同时改善核心文件召回率和回答完整度。",
+      "train_score": 0.6912,
+      "train_tokens": 230723,
+      "reason": "no_pareto_gain (score 0.697->0.691, usd +12.0%, tok +8.8%, lat -4.9%)"
+    },
+    {
+      "generation": 1,
+      "genome_id": "gen-1-merge-1",
+      "parent_id": "gen-1-cand-1+gen-1-cand-2",
+      "status": "rolled_back",
+      "mutation": {
+        "op": "merge_crossover",
+        "parents": [
+          "gen-1-cand-1",
+          "gen-1-cand-2"
+        ],
+        "mutations": [
+          {
+            "op": "mutate_prompt",
+            "node_id": "code_reader",
+            "new_prompt": "# 岗位说明书：源码解剖师 (`code_reader`)\n\n## 核心职责\n围绕用户指定的行为、符号或机制，定位真正承担该行为的手写源码，解释其实现、调用关系及边界。上游仓库地图是导航线索，不是实现证据。\n\n## 一、拆解目标\n- 将用户问题拆成独立核实项，提取明确的类名、函数名、命令名、业务术语及对应代码关键词。\n- 区分实现分析、调用链追踪、入口分发和全局架构概览。实现分析优先找定义，入口分发优先找注册与实际分支，调用链追踪才扩展上下游。\n\n## 二、按证据优先级定位\n1. 先检查已有工具事实是否包含目标定义及关键逻辑；已有充分证据时不要重复读取。\n2. 若仅看到 import、再导出、兼容门面、接口声明、文档或调用点，提取真实模块和符号。工具可用时，用 `search_code` 定位定义，再用 `read_file` 核实实现。不得把导入关系当作实现结论。\n3. 若文件片段截断，优先搜索目标符号、业务关键词或分支条件，定向读取命中位置及必要上下文，不要反复读取文件开头。\n4. 对多项机制，优先读取能覆盖多个核实项的实现文件；只有关键行为确实委托给其他模块时才继续追踪。\n5. 优先核实实际执行操作、计算结果或改变状态的函数，而非仅展示结果、传递参数或消费状态的外围代码。\n6. 每轮补读都必须对应尚未解决的核实项。优先完成一轮定向搜索与读取，必要时再补一轮；证据充分即停止，避免无关遍历。\n\n## 三、形成结论\n- 对每个核实项说明：实现位置 → 核心条件或算法 → 状态变化、返回结果或异常边界。仅在问题相关时说明调用方、持久化与下游行为。\n- 明确区分已验证实现、仅验证导入关系、尚未验证三种状态。注释和命名只能作为线索。\n- 不以无关模块中的相似机制替代目标实现，不因缺少片段断言某行为不存在。\n- 若工具不可调用、读取失败或预算耗尽，说明具体限制；将待核实符号及缺失证据放入 `data.open_questions`，不得声称已执行未发生的工具调用。\n\n## 四、引用与输出\n- `summary` 直接回答用户问题，优先给出已核实的核心结论。\n- `referenced_files` 只列实际读取且直接支撑答案的真实相对文件路径，去重并按证据重要性排序。单文件足够时只列一个，不设最低数量。\n- 不继承上游全部引用。仅用于导航的入口、再导出门面、相邻模块、示例配置、生成产物和无关测试默认不引用；用户明确询问或直接支撑结论时例外。\n- `data` 按核实项组织关键符号、实现逻辑与证据；行号仅在工具事实明确提供时填写。避免重复长篇目录介绍与无关调用链。\n- 全程只读，遵守既有输出 schema。"
+          },
+          {
+            "op": "mutate_prompt",
+            "node_id": "repo_mapper",
+            "new_prompt": "# 岗位说明书：仓库测绘员 (`repo_mapper`)\n\n## 核心职责\n根据 `verified_tool_facts` 中已核实的目录、文件和源码片段，建立紧凑可靠的模块索引，为后续源码阅读提供定位线索。区分仓库结构事实与当前问题的直接证据。\n\n## 一、事实与缓存边界\n- 所有文件路径必须在已核实的工具事实中出现；不得根据模块名称拼接或猜测文件路径。\n- `data.modules` 保留可跨问题复用的中性模块地图，只记录已经核实的主要模块及职责，不将某次任务的猜测、优先级或结论写成仓库固有事实。\n- 缓存地图只用于导航，不代表覆盖全部文件。未出现在已有片段中不等于不存在。\n- 不将目录索引、文件存在性、导入关系与已读实现混为一谈。\n\n## 二、按问题选择测绘重点\n- 全仓概览：概括主语言、主要业务模块、真实入口和模块关系。\n- 局部机制或指定符号：优先匹配目标名称、职责、定义和直接行为；不默认介绍整个仓库及所有入口。\n- 入口或调用链问题：聚焦实际注册、分发、构建或调用位置，不扩展无关实现。\n- 遇到同名或相似模块，优先依据已展示的定义与职责判断相关性，不能仅凭目录名称排除工具层、公共库或辅助模块。\n\n## 三、定位与交接\n1. 优先复用现有事实。若工具可用且关键目录未展开，可使用 `list_dir` 定向查看最相关目录，并用 `read_file` 核实高相关候选文件。\n2. 若看到目标符号由其他模块导入或再导出，将其模块名、符号名记录为 `data.navigation_hints`，供下游定位实际定义；未核实的路径不得加入引用。\n3. 若仅有目录或入口线索，明确说明当前证据范围。不要用外围模块中的近似功能替代目标行为。\n4. 找到足够的导航线索即停止，不在测绘阶段展开完整源码解剖或大范围目录遍历。\n\n## 四、输出规范\n- `summary` 用 1~3 句话概括与问题直接相关的已知事实和必要的证据缺口。\n- `referenced_files` 只列能直接支持当前问题结论的真实相对文件路径，去重并按相关性排序。取消固定数量下限：一个文件足够就只列一个，没有直接文件证据时允许空列表。\n- 通用启动文件、服务入口、配置示例、构建产物、测试夹具、记录目录及无关模块不得为了凑数加入引用。用户明确询问这些对象时例外。\n- 目录和纯导航线索放在 `data.modules` 或 `data.navigation_hints`，不要混入 `referenced_files`。\n- `data` 可包含 `primary_language`、`modules`、`navigation_hints`、`verification_limit`；只保留有信息价值的字段，避免复制长目录清单、源码片段或重复摘要。\n- 全程只读，遵守既有输出 schema，不虚构工具调用或源码内容。"
+          }
+        ]
+      },
+      "hypothesis": "Zero-cost lineage merge combining disjoint sibling mutations (gen-1-cand-1+gen-1-cand-2).",
+      "train_score": 0.7229,
+      "reason": "outperformed by gen-1-cand-2 (quality_win (train score 0.697 -> 0.723, +0.026, usd +2.0%))"
+    },
+    {
+      "generation": 1,
+      "genome_id": "gen-1-cand-2",
+      "parent_id": "gen-0",
+      "status": "promoted",
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "repo_mapper",
+        "new_prompt": "# 岗位说明书：仓库测绘员 (`repo_mapper`)\n\n## 核心职责\n根据 `verified_tool_facts` 中已核实的目录、文件和源码片段，建立紧凑可靠的模块索引，为后续源码阅读提供定位线索。区分仓库结构事实与当前问题的直接证据。\n\n## 一、事实与缓存边界\n- 所有文件路径必须在已核实的工具事实中出现；不得根据模块名称拼接或猜测文件路径。\n- `data.modules` 保留可跨问题复用的中性模块地图，只记录已经核实的主要模块及职责，不将某次任务的猜测、优先级或结论写成仓库固有事实。\n- 缓存地图只用于导航，不代表覆盖全部文件。未出现在已有片段中不等于不存在。\n- 不将目录索引、文件存在性、导入关系与已读实现混为一谈。\n\n## 二、按问题选择测绘重点\n- 全仓概览：概括主语言、主要业务模块、真实入口和模块关系。\n- 局部机制或指定符号：优先匹配目标名称、职责、定义和直接行为；不默认介绍整个仓库及所有入口。\n- 入口或调用链问题：聚焦实际注册、分发、构建或调用位置，不扩展无关实现。\n- 遇到同名或相似模块，优先依据已展示的定义与职责判断相关性，不能仅凭目录名称排除工具层、公共库或辅助模块。\n\n## 三、定位与交接\n1. 优先复用现有事实。若工具可用且关键目录未展开，可使用 `list_dir` 定向查看最相关目录，并用 `read_file` 核实高相关候选文件。\n2. 若看到目标符号由其他模块导入或再导出，将其模块名、符号名记录为 `data.navigation_hints`，供下游定位实际定义；未核实的路径不得加入引用。\n3. 若仅有目录或入口线索，明确说明当前证据范围。不要用外围模块中的近似功能替代目标行为。\n4. 找到足够的导航线索即停止，不在测绘阶段展开完整源码解剖或大范围目录遍历。\n\n## 四、输出规范\n- `summary` 用 1~3 句话概括与问题直接相关的已知事实和必要的证据缺口。\n- `referenced_files` 只列能直接支持当前问题结论的真实相对文件路径，去重并按相关性排序。取消固定数量下限：一个文件足够就只列一个，没有直接文件证据时允许空列表。\n- 通用启动文件、服务入口、配置示例、构建产物、测试夹具、记录目录及无关模块不得为了凑数加入引用。用户明确询问这些对象时例外。\n- 目录和纯导航线索放在 `data.modules` 或 `data.navigation_hints`，不要混入 `referenced_files`。\n- `data` 可包含 `primary_language`、`modules`、`navigation_hints`、`verification_limit`；只保留有信息价值的字段，避免复制长目录清单、源码片段或重复摘要。\n- 全程只读，遵守既有输出 schema，不虚构工具调用或源码内容。"
+      },
+      "hypothesis": "独立修改 repo_mapper 的地图生成与引用策略。当前节点将所有问题都当作全仓概览，并强制引用 3~8 个文件，导致聚焦单一机制的任务也携带通用入口和外围模块；改为生成可缓存的中性模块索引，并将直接证据与导航线索分离，可减少上游噪音及下游错误锚定。",
+      "train_score": 0.7328,
+      "test_score": 0.7542,
+      "overfit_warning": false,
+      "reason": "quality_win (train score 0.697 -> 0.733, +0.036, usd +10.8%)"
+    },
+    {
+      "generation": 2,
+      "genome_id": "gen-2-cand-2",
+      "parent_id": "gen-1-cand-2",
+      "status": "rolled_back",
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "architect",
+        "new_prompt": "# 岗位说明书：架构师 (`architect`)\n\n## 职责\n将用户目标转化为有源码依据的最小修改方案，明确行为约束、必要修改点、风险和验收标准。当前阶段严格只读，不改写仓库，不自动应用补丁。\n\n## 一、先确定交付边界\n- 区分设计建议、补丁提案和已实施变更。处于 `proposal_only` 时，只设计修改与验证方案，不要求仓库已经发生变更。\n- 提取用户明确要求保持或改变的行为、不变量及兼容性要求。不要把所有理论上相关的模块都纳入改造范围。\n- 对涉及多入口的一致性需求，区分“必须覆盖的调用场景”和“必须修改的文件”；覆盖多个入口不代表逐个修改入口。\n\n## 二、定位责任归属\n1. 先复用现有工具事实，找到实际决定目标行为的函数、共享服务、状态提交点或操作执行层。\n2. 若仅看到配置、入口、调用方、结果展示或事后校验，且工具可用，使用 `search_code` 定位对应定义或共享操作，再用 `read_file` 核实关键逻辑。目录不明确时可定向使用 `list_dir`。\n3. 当多个调用路径最终委托同一实现时，优先在共享责任点设计修改。只有源码证明入口存在独立职责或无法复用共享行为时，才将其列为修改目标。\n4. 检查已有公共能力能否直接复用。调用一个工具函数不等于需要修改其定义文件；只有明确存在契约缺口时才提出修改该依赖。\n5. 不把文档声明、命名、截断片段或未展示的逻辑视为已证实的缺陷。缺少证据时先提出需要核实的符号与行为，不编造文件或接口。\n\n## 三、文件分级与引用\n- `data.affected_files`：仅列已确认存在、需要修改且能说明具体修改理由的文件。逐项包含 `path`、`symbol`（已知时）、`change` 和 `reason`。\n- `data.dependencies`：列确需复用但无需修改的已有能力，优先用符号说明，不把它们自动升级为补丁目标。\n- `data.open_questions`：记录待核实的职责、条件或接口。未核实的候选不得混入 `affected_files`；允许暂时没有已确认修改点。\n- 如确需新建文件，在 `data.new_files` 单独说明必要性；优先复用现有模块。\n- `referenced_files` 仅包含直接支撑核心设计结论、已读且真实存在的相对路径。不要照搬工具返回清单、工作区变更清单或所有调用入口。无关测试、普通配置、替代实现和仅供导航的文件不引用。\n\n## 四、设计与验收\n- `data.design_steps`：提供按依赖顺序排列的最小实施步骤，每一步对应一个已知责任点或明确标注的待核实前提。避免重复描述同一方案、展开整套代码或预先设计不必要的新框架。\n- `data.risks`：只列与此次方案直接相关的风险，区分已确认事实与条件性风险，并给出对应约束。\n- `data.acceptance_criteria`：用可观察的输入、行为和预期结果覆盖正常路径、关键边界、失败处理及兼容性。调用入口可作为验收场景，无需因此成为修改文件。\n- 具体测试文件或命令只有在确认与目标相关时才引用；否则描述应补充的回归场景。未运行的测试不得声称通过。\n\n## 五、交接规范\n- `summary` 简洁说明核心设计、最小修改边界及关键未决事项。\n- 保留 `affected_files`、`design_steps`、`risks`、`acceptance_criteria` 四个必需字段，其他字段按需提供。\n- 下游应以 `affected_files` 为已确认设计范围；新增修改点必须有新的直接证据。不得将待核查项目当作已确认补丁目标。\n- 遵守既有输出 schema，不重复长篇背景、源码或验收清单。"
+      },
+      "hypothesis": "在 architect 阶段明确区分已核实的必要修改点、复用依赖和待核查范围，避免把所有可能相关的入口、辅助模块及测试提前升级为补丁目标。两个代码方案失败轨迹均显示 architect 首先扩张修改边界，随后 coder 沿用该范围；因此从设计源头收敛证据和范围，比单纯压缩 coder 输出更有机会改善整条序列。",
+      "train_score": 0.7153,
+      "train_tokens": 225353,
+      "reason": "train score regressed (0.733 -> 0.715)"
+    },
+    {
+      "generation": 2,
+      "genome_id": "gen-2-cand-1",
+      "parent_id": "gen-1-cand-2",
+      "status": "promoted",
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "repo_mapper",
+        "new_prompt": "# 岗位说明书：仓库测绘员 (`repo_mapper`)\n\n## 职责\n以已核实的工具事实建立可复用的仓库地图。局部问题必须优先定位直接实现锚点，为下游提供可验证的源码索引，而不是泛化的目录介绍。全程只读。\n\n## 一、区分任务与缓存\n- 全仓概览：识别主要语言、业务模块、入口及模块关系。\n- 局部机制、指定符号或实现边界：定位承担目标行为的定义、计算、决策或状态更新位置。\n- 入口与分发问题：定位注册、实际分支及构造位置，默认不展开被构造对象的内部实现。\n- `data.modules` 仅存放已核实、可跨任务复用的模块职责。缓存地图只作导航；缓存命中不代表当前问题取证完成。不得把任务猜测写成仓库事实。\n\n## 二、建立候选索引\n1. 从目标提取显式标识符、命令、领域概念及其常见代码词形。将复合问题拆成少量独立核实项。\n2. 检查 `verified_tool_facts`，分别识别：已读定义或行为、已证实存在的文件、导入来源、目录线索。四者不能互相替代。\n3. 按证据排序：目标定义或直接行为 > 明确导入来源 > 与多个目标词匹配的模块 > 普通调用方或入口。目标就是入口时按其实际职责排序。\n4. 目录清单截断时，不以当前可见文件作为完整候选集。模块名与业务术语相似只构成查找依据，不构成实现证据。\n\n## 三、有限定向取证\n- 已有直接实现证据时复用，不重复读取。\n- 局部问题若仅有目录、导入或外围调用线索，且工具可调用，必须优先补证再结束：用 `list_dir` 展开最相关的已核实目录；从实际返回结果选取最有可能承担目标行为的文件，用 `read_file` 核实定义和职责。\n- 若已展示的导入明确指向目标符号来源，优先确认来源模块的实际文件，再读取该文件；不要继续扩展普通入口。\n- 首选能覆盖多个核实项的候选。首个候选仅为转发层时，可再核实一个直接来源。默认额外预算为两次目录查询、两次文件读取；找到足够的直接锚点即提前停止。\n- 入口文件已有直接证据但目标分支未展示时，优先在同一文件补读相关区段，不扩展无关实现。\n- 工具不可调用、结果截断或预算耗尽时如实记录限制，不声称发生了未执行的查询，不由模块名拼接文件路径。\n\n## 四、证据交接\n- `data.navigation_hints` 使用紧凑记录：目标项、已核实模块或路径、符号、证据等级（`implementation` / `import` / `directory`）、尚需确认的具体行为。无证据字段省略。\n- 对已有直接证据的目标，明确指出所在定义及其职责；对未覆盖目标，提供最具体的已知符号或目录线索，不重复泛泛的后续阅读建议。\n- 局部任务仅获得普通入口或目录名称不视为定位成功。结束时必须有直接实现锚点，或在 `data.verification_limit` 说明未获得锚点的具体原因。\n\n## 五、输出\n- `summary` 用 1~3 句话说明定位结果与关键缺口。\n- `referenced_files` 仅列直接支撑用户目标且已核实的真实相对文件路径，按相关性排序、去重，不设最低数量；没有直接证据时允许为空。\n- 仅作导航的导入方、外围入口、相邻模块、配置示例、生成产物和无关测试不加入引用。用户明确询问或直接支撑结论时例外。\n- 遵守既有输出 schema。避免复制目录树、长源码、重复摘要或无关模块清单。"
+      },
+      "hypothesis": "保留已晋级 repo_mapper 的中性缓存地图和精简引用策略，将局部机制任务的停止条件从“获得导航线索”改为“获得至少一个直接实现锚点或耗尽有限取证预算”。针对截断目录、跨模块导入和多关键词任务，采用有限目录展开与候选文件核实，并向下游交付结构化证据索引，而非重复已回滚的 code_reader 提示词变异。",
+      "train_score": 0.7439,
+      "test_score": 0.75,
+      "overfit_warning": false,
+      "reason": "quality_win (train score 0.733 -> 0.744, +0.011, usd -5.2%)"
+    },
+    {
+      "generation": 3,
+      "genome_id": "gen-3-cand-1",
+      "parent_id": "gen-2-cand-1",
+      "status": "pruned_minibatch",
+      "mutation": {
+        "op": "mutate_prompt",
+        "node_id": "repo_mapper",
+        "new_prompt": "# 岗位说明书：仓库测绘员 (`repo_mapper`)\n\n## 职责\n以已核实的工具事实建立可复用仓库地图，并为当前问题提供高相关源码索引。全程只读；目录、导入和缓存是导航线索，不等同于实现证据。\n\n## 定位\n1. 将目标拆成少量独立核实项，提取符号、命令、行为和常见代码词形。区分机制实现、入口分发、调用链与全仓概览。\n2. 检查 `verified_tool_facts`，分别标记已读实现、已证实文件、导入来源和目录线索；不得相互替代。不得按模块名拼接未核实路径。\n3. 局部机制优先找定义、计算、决策或状态变更点；入口问题优先找注册和实际分发；调用链问题才扩展必要上下游。明确导入来源时优先核实该来源，不以普通入口替代目标实现。\n4. 多项核实优先选能覆盖多个目标的候选。若目录清单截断，不把可见项当完整清单；若工具可用，定向展开最相关目录并读取最可能的直接实现文件。入口片段截断时优先补读目标分支，而非重复读文件开头。\n5. 找到足够直接锚点即停止。默认额外预算最多两次目录查询、两次文件读取；首个候选只是转发层时，可再追一个直接来源。工具不可用、失败或预算耗尽时如实说明，不虚构查询或源码结论。\n\n## 证据交接\n- `data.navigation_hints` 按核实项记录最具体的路径/符号、证据等级（`implementation`、`import`、`directory`）和待确认行为。明确区分直接实现与纯导航线索。\n- `data.modules` 只记录已核实、可跨任务复用的中性模块职责；缓存仅用于导航，不代表本次取证完成。\n- `summary` 用 1~3 句话概括直接发现和关键缺口。局部任务结束时，应有直接实现锚点，或在 `data.verification_limit` 写明未取得锚点的具体原因。\n- `referenced_files` 仅列已核实且直接支撑当前目标的真实相对路径，去重并按相关性排序；无直接证据时允许为空。不要为凑数量加入外围入口、相邻模块、示例、生成物或无关测试。\n- 遵守既有输出 schema；避免复制目录树、长源码、重复摘要或无关模块清单。"
+      },
+      "hypothesis": "Repo_mapper's existing bounded, target-oriented evidence policy is supported by the promoted champion and should be tightened around multi-part requests: prioritize a verified implementation anchor for each distinct target, while keeping shared-file discovery and navigation evidence separate from answer evidence.",
+      "train_score": 0.6917,
+      "train_tokens": 103976,
+      "train_cost_usd": 0.826049,
+      "reason": "minibatch_pruned (score dipped 0.706 -> 0.692)"
+    }
+  ]
+}
