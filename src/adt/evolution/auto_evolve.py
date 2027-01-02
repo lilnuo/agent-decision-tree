@@ -580,6 +580,7 @@ async def evaluate_genome_on_split(
     timeout_s: float = 90.0,
     tier_prices: dict[str, tuple[float, float]] | None = None,
     model_prices: dict[str, tuple[float, float]] | None = None,
+    precomputed_by_index: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate a TreeGenome on a dataset split with bounded concurrency and per-node cost/latency profiling."""
     mat_dir = genome.materialize(snapshot_dir)
@@ -589,7 +590,9 @@ async def evaluate_genome_on_split(
 
     sem = asyncio.Semaphore(max(1, concurrency))
 
-    async def _run_one(task: dict[str, Any]) -> dict[str, Any]:
+    async def _run_one(idx: int, task: dict[str, Any]) -> dict[str, Any]:
+        if precomputed_by_index is not None and idx in precomputed_by_index:
+            return precomputed_by_index[idx]
         async with sem:
             executor = executor_factory(prompts_dir)
             engine = BehaviorTreeEngine.from_yaml(tree_path, executor=executor)
@@ -677,7 +680,7 @@ async def evaluate_genome_on_split(
                 "final_summary": str((final_out or {}).get("summary", ""))[:200],
             }
 
-    results = await asyncio.gather(*(_run_one(t) for t in tasks))
+    results = await asyncio.gather(*(_run_one(idx, t) for idx, t in enumerate(tasks)))
     n = len(results)
     avg_score = round(sum(r["score"] for r in results) / n, 4) if n else 0.0
     pass_rate = round(sum(1 for r in results if r["passed"]) / n, 4) if n else 0.0
@@ -1554,6 +1557,8 @@ async def run_evolution_loop(
                 continue
 
             # Stage-1 Minibatch Cascade Screening (GEPA / OpenEvolve style)
+            cand_mini: dict[str, Any] | None = None
+            precomputed_stage1: dict[int, dict[str, Any]] | None = None
             if use_minibatch:
                 cand_mini = await evaluate_genome_on_split(
                     cand_genome,
@@ -1589,6 +1594,7 @@ async def run_evolution_loop(
                 if max_budget_usd is not None and cumulative_cost_usd >= max_budget_usd:
                     budget_exhausted = True
                     break
+                precomputed_stage1 = {mb_indices[k]: cand_mini["tasks"][k] for k in range(len(mb_indices))}
 
             cand_train = await evaluate_genome_on_split(
                 cand_genome,
@@ -1599,8 +1605,17 @@ async def run_evolution_loop(
                 concurrency=concurrency,
                 timeout_s=timeout_s,
                 tier_prices=tier_prices,
+                precomputed_by_index=precomputed_stage1,
             )
-            _add_cost(cand_train)
+            if cand_mini is not None:
+                if isinstance(cand_train.get("total_cost_usd"), (int, float)):
+                    inc_usd = max(
+                        0.0,
+                        float(cand_train["total_cost_usd"]) - float(cand_mini.get("total_cost_usd") or 0.0),
+                    )
+                    cumulative_cost_usd = round(cumulative_cost_usd + inc_usd, 6)
+            else:
+                _add_cost(cand_train)
             pareto_frontier = update_pareto_frontier(
                 pareto_frontier, _make_frontier_entry(cid, gen_idx, cand_train, mut_spec)
             )

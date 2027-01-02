@@ -332,6 +332,7 @@ gatekeeper:
             )
             self.assertEqual(lineage["minibatch_pruned_count"], 1)
             self.assertEqual(calls_by_marker["BAD"], 4)  # pruned after Stage-1 minibatch!
+            self.assertEqual(calls_by_marker["GOOD"], 14)  # 4 Stage-1 + 8 Stage-2 (zero re-runs) + 2 held-out test!
             self.assertEqual(lineage["final_champion_id"], "gen-1-cand-2")
             statuses = {e["genome_id"]: e["status"] for e in lineage["all_candidates"]}
             self.assertEqual(statuses["gen-1-cand-1"], "pruned_minibatch")
