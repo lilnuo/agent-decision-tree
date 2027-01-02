@@ -497,6 +497,12 @@ class BehaviorTreeEngine:
             self.executor.has_response(node_id)
         )
         state.blackboard["__in_flight_node__"] = node_id
+        base_tier = str(node_cfg.get("model_tier", "strong"))
+        effective_tier = base_tier
+        escalated_from: str | None = None
+        escalate_tier_raw = node_cfg.get("escalate_to_tier")
+        escalate_tier = str(escalate_tier_raw).strip() if escalate_tier_raw else ""
+
         try:
             if not has_presupplied:
                 tool_params = dict(ctx.get("tool_params") or {})
@@ -609,6 +615,73 @@ class BehaviorTreeEngine:
         self._accumulate_tokens(state, result.tokens_used)
         self._accumulate_cost(state, result.estimated_cost_usd)
 
+        # Optional runtime dynamic model escalation (e.g. fast -> strong on uncertainty/failure)
+        if escalate_tier and escalate_tier != base_tier and result.status != "handoff_required":
+            r_data = result.data if isinstance(result.data, dict) else {}
+            raw_conf = r_data.get("confidence")
+            conf_val = float(raw_conf) if isinstance(raw_conf, (int, float)) and not isinstance(raw_conf, bool) else 1.0
+            esc_ctx = dict(ctx)
+            esc_ctx.update(
+                {
+                    "status": result.status,
+                    "confidence": conf_val,
+                    "has_data": bool(r_data),
+                    "needs_escalation": bool(r_data.get("needs_escalation", False)),
+                    "summary_len": len(result.summary or ""),
+                }
+            )
+            esc_expr = str(
+                node_cfg.get("escalate_when")
+                or "status == 'failed' or not has_data or confidence < 0.75 or needs_escalation"
+            )
+            if eval_condition(esc_expr, esc_ctx):
+                # Preserve attempt-1 trace & spend before executing escalated attempt
+                state.traces.append(
+                    NodeTrace(
+                        node_id=node_id,
+                        node_type="agent",
+                        status="fallback_recovered" if result.status == "failed" else "ok",
+                        latency_ms=elapsed_ms,
+                        llm_calls=result.llm_calls,
+                        tokens_used=result.tokens_used,
+                        prompt_tokens=result.prompt_tokens,
+                        cached_tokens=result.cached_tokens,
+                        completion_tokens=result.completion_tokens,
+                        provider_id=result.provider_id,
+                        model_tier=base_tier,
+                        estimated_cost_usd=result.estimated_cost_usd,
+                        gateway_trace=result.gateway_trace,
+                        detail=f"escalated:{base_tier}->{escalate_tier}",
+                    )
+                )
+                esc_cfg = dict(node_cfg)
+                esc_cfg["model_tier"] = escalate_tier
+                esc_cfg.pop("escalate_to_tier", None)
+                esc_cfg.pop("escalate_when", None)
+                t_esc = time.perf_counter()
+                state.blackboard["__in_flight_node__"] = node_id
+                try:
+                    result = await asyncio.wait_for(
+                        self.executor.execute(esc_cfg, ctx, tool_facts, state.blackboard),
+                        timeout=timeout_s,
+                    )
+                except asyncio.TimeoutError:
+                    result = ExecutorResult(
+                        node_id=node_id,
+                        status="failed",
+                        error=f"Escalated timeout after {timeout_s}s",
+                        llm_calls=0,
+                        tokens_used=None,
+                    )
+                finally:
+                    state.blackboard.pop("__in_flight_node__", None)
+                elapsed_ms = round((time.perf_counter() - t_esc) * 1000.0, 3)
+                state.total_llm_calls += result.llm_calls
+                self._accumulate_tokens(state, result.tokens_used)
+                self._accumulate_cost(state, result.estimated_cost_usd)
+                effective_tier = escalate_tier
+                escalated_from = base_tier
+
         if result.status in ("ok", "handoff_required"):
             is_handoff = result.status == "handoff_required"
             handoff_packet = result.data.get("handoff_packet") if is_handoff and isinstance(result.data, dict) else None
@@ -633,7 +706,12 @@ class BehaviorTreeEngine:
             }
             if result.provider_id is not None:
                 output_record["provider_id"] = result.provider_id
-            state.route_path.append(node_id)
+            route_label = (
+                f"{node_id}(escalated:{escalated_from}->{effective_tier})"
+                if escalated_from is not None
+                else node_id
+            )
+            state.route_path.append(route_label)
             state.blackboard[node_id] = output_record
             state.agent_outputs.append(output_record)
             if enable_cache and repo_path and result.status == "ok":
@@ -650,8 +728,10 @@ class BehaviorTreeEngine:
                     cached_tokens=result.cached_tokens,
                     completion_tokens=result.completion_tokens,
                     provider_id=result.provider_id,
+                    model_tier=effective_tier,
                     estimated_cost_usd=result.estimated_cost_usd,
                     gateway_trace=result.gateway_trace,
+                    detail=f"escalated_from:{escalated_from}" if escalated_from is not None else "",
                 )
             )
             if is_handoff and getattr(self.executor, "step_mode", False):
@@ -673,9 +753,14 @@ class BehaviorTreeEngine:
                 cached_tokens=result.cached_tokens,
                 completion_tokens=result.completion_tokens,
                 provider_id=result.provider_id,
+                model_tier=effective_tier,
                 estimated_cost_usd=result.estimated_cost_usd,
                 gateway_trace=result.gateway_trace,
-                detail=result.error or "failed",
+                detail=(
+                    f"escalated_from:{escalated_from}; {result.error or 'failed'}"
+                    if escalated_from is not None
+                    else (result.error or "failed")
+                ),
             )
         )
         self._emit_checkpoint(on_checkpoint, state)

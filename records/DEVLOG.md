@@ -215,3 +215,14 @@
 ### Phase 19：强基线真实美元帕累托实测收口（`op-0023`）
 - **排雷修复**：首跑发现并修掉 3 个真实使用痛点——零依赖自动加载 `.env`（不覆盖已有变量）、macOS Python 3.12 CA 证书兜底（强制 `CERT_REQUIRED`）、Gen 0 全调用失败立即抛错不再盲调 Mutator。
 - **反稻草人实测（`examples/issue_triage_strong_baseline`, `30/20`, 14m50s）**：手写 3 阶段全 `strong` 基线（起点 `95.0%/85.0%`, `$3.05100`）经 3 代进化后，Gen 1 细化 `severity_assessor` 推升盲测至 `100.0%/100.0%`，Gen 2 删节点掉分回滚，Gen 3 读取回滚经验改把 `policy_verifier` 降级为 `balanced`，最终盲测稳守 **`100.0%/100.0%`**、成本 **`$2.14844`（`-29.6%`）**、总 Token **`-3.6%`**、重模型 Token **`-39.0%`**、延迟微升 `+4.8%`、`OVERFIT=False`。
+
+### Phase 20：GitHub 开源对标与 `v0.9.0` 进化内核升级（`op-0024`）
+- **调研吸收**（MIT / Apache-2.0 友好开源，只学思想不抄代码）：对比 `gepa-ai/gepa`、`ShinkaEvolve`/`OpenEvolve` 与 FrugalGPT cascade，定位到 `v0.8.0` 的 4 处短板（Mutator 看不到中间节点轨迹、全量评估无剪枝与无预算熔断、单冠军贪心无血统交叉合并、静态切档无法运行时智能升档）。
+- **核心落地**：逐节点 `node_traces` 精准归因、两阶段 Minibatch 级联快筛 + `--max-budget-usd` 硬熔断、非支配帕累托前沿池 + 零 LLM 成本 `try_lineage_merge`、以及运行时 `escalate_to_tier` / `escalate_when` 智能升档（含 `NodeTrace.model_tier` 按档精确计费）。本阶段零 API 花费，全量单测与 5 套回归门禁全绿。
+
+### Phase 21：`v0.9.0` 零重跑 Minibatch 修复与强基线真 API 消融对比（`op-0025`）
+- **实跑前堵漏**：给 `evaluate_genome_on_split` 补 `precomputed_by_index`，消除 Stage-1/Stage-2 重复评估并修正增量 USD 累计口径。
+- **真 API 消融验证（`14m 42s`, `$12.58706` vs budget `$12.0`）**：
+  - `gen-2-merge-1` 首次在真 API 触发并直接双杀双亲（`mutate_prompt` + `mutate_model_tier(escalate_to_tier=strong)` 合成 Train `96.7%` / USD `-30.9%`，0 额外 Mutator 调用）；
+  - Gen 3 依据 `node_traces` 归因删掉冗余 `classifier`，终版 `gen-3-cand-2` 达成 **USD `$3.33006 → $1.89290`（`-43.2%`）、Token `-46.7%`、盲测延迟 `-25.7%`、Held-Out `91.2%/70% → 92.5%/80%`**；
+  - 诚实暴露 3 处待微调点：2/6 提案超 `4,500` 字符限制失效（需写入 Mutator system prompt）、`minibatch_pruned=0` 未提速、预算检查未为最终 Held-Out test 预留缓冲（微超 `$0.587`）。
