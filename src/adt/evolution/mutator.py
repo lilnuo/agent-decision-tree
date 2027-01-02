@@ -102,6 +102,7 @@ class LLMMutator:
                 "avg_latency_ms": train_eval["avg_latency_ms"],
                 "total_tokens": train_eval["total_tokens"],
                 "total_cost_usd": train_eval.get("total_cost_usd"),
+                "total_uncached_cost_usd": train_eval.get("total_uncached_cost_usd"),
                 "tokens_by_model": train_eval["tokens_by_model"],
                 "cost_by_model": train_eval.get("cost_by_model"),
                 "heavy_model_name": heavy_model_name,

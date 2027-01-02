@@ -35,3 +35,8 @@
 2. **Held-Out 延迟不降反升 `+12.6%`**（`7,980.4 ms -> 8,984.3 ms`）：`gen-1-merge-1` 改长了 `fast_faq_responder` 决策表（`4,032 ms -> 4,752 ms`）且部分节点响应波动，且总 Token 相比 `gen-1-merge-1` 反增 `+5.7%`（`497,441 -> 525,968`）。
 3. **Gen 0 起点偏高（`96.4% / 98.4%`）**：`support_router_multibranch` 首版 SOP 已较完备，留给精度攀升的空间有限（盲测全对率 `94.0% -> 98.0%`，即 47/50 → 49/50）；其核心收益体现为重模型降本。
 4. **`EVOLUTION_REPORT.md` 表格标签略显简化**：`gen-3-cand-2` 继承自被拒前沿亲本 `gen-2-cand-2`，Section 1 表格仅显示最后一步算子 `mutate_model_tier (refund_resolver)`，但 Section 3 的 `diff` 准确显示了 `incident_commander` 与 `refund_resolver` 两处改动。
+
+## 5. 审计后补丁（双口径 USD + 切亲血统标注）
+- `pareto.py` / `runner.py` / `mutator.py`：`_compute_trace_cost_usd(..., ignore_cache=True)` 计算纯无缓存目录价 `total_uncached_cost_usd`；`pareto_compare`、`passes_minibatch_gate` 与 `update_pareto_frontier` 优先使用 `total_uncached_cost_usd`（彻底免疫网关缓存预热波动），而 `cumulative_cost_usd` 与预算熔断仍严格按实付 `total_cost_usd` 累计。
+- `report.py`：Section 1 与 Section 5 表格同时展示 `$<list> (billed $<cached>)` 双口径美元；当冠军来自帕累托前沿切亲（`parent_id != prev_champ_id` 且非 merge）时，在表格标注 `; via \`<parent_id>\`` 并在 Section 3 输出 `- **Lineage Parent**: \`<parent_id>\` (frontier switch from \`<prev_champ_id>\`)`。
+- 新增 2 项单测覆盖无缓存计价、缓存预热反作弊与双口径报告渲染；全量回归 **`108/108`**（`14.738s`）全绿。未改动任何既有 `records/runs/` 原始产物。

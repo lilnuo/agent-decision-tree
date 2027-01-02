@@ -168,7 +168,7 @@ my_task/
 | **代码仓库工具增强 A/B 实测 (`examples/code_repo_audit`)** | `live_api` (`m2_real_e2e_v1`, `N = 10`) | **All-Strong**（`gpt-6.3-astra`）：F1 **`69.6%`** vs Fair 单轮 `48.9%`（10/10 胜，代价 Token `2.72x`）；**Tiered 混搭**：F1 **`61.6%`**（`+12.7pp`）、P50 **`34.9s`**（快单轮 **`32.9%`**）、重模型 Token **`91.4k`**（比单轮还少 **`13.3%`**） | [四方帕累托](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
 | **20 题不可变盲测集 (`e2e_blind_v1`)** | `local`（12 口语/否定对抗 + 8 未见异构仓） | 路由 **`50.0% -> 95.0%`**；整题通过率 **`65.0%`**（诚实暴露 7 题开放边界：局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile`） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) |
 | **多分支客服路由基准 (`examples/support_router_multibranch`)** | `live_api`（`50 train / 50 held-out`, `gpt-6-sol` + `6.2-sol` + `6.2-astra` + `6.3-astra`, 3 元组缓存定价） | **`v0.10.0`**（`14m38s`, `$9.36` vs `$16.0` 上限）：盲测 **`98.4%/94.0% → 98.8%/98.0%`**，重模型 Token **`-51.9%`**，含缓存 USD **`$2.71173 → $1.25017` (`-53.9%`)**，总 Token `-4.2%`，延迟 `+12.6%`，`OVERFIT=False`（`0/6` 失效、`pruned=2`、`merge=1/1`、`切亲=1`；口径提示：含缓存 USD 混入缓存预热波动） | [EVOLUTION_REPORT.md](records/runs/evolve-support-router-multibranch-v010-live/EVOLUTION_REPORT.md) · [op-0028](records/operations/op-0028-v010-multibranch-live-api-run.md) |
-| **CI 确定性回归门禁** | `local`（106 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
+| **CI 确定性回归门禁** | `local`（108 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
 
 ---
 

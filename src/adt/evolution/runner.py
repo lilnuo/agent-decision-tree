@@ -84,8 +84,11 @@ async def evaluate_genome_on_split(
             node_stats: list[dict[str, Any]] = []
             tokens_by_model: dict[str, int] = {}
             cost_by_model: dict[str, float] = {}
+            uncached_cost_by_model: dict[str, float] = {}
             task_cost_usd = 0.0
+            task_uncached_cost_usd = 0.0
             has_cost = False
+            has_uncached_cost = False
             task_failed_calls = 0
             task_errors: list[str] = []
             for tr in state.traces:
@@ -101,6 +104,13 @@ async def evaluate_genome_on_split(
                         model_prices=model_prices,
                         node_tiers=node_tiers,
                     )
+                    tr_uncached_cost = _compute_trace_cost_usd(
+                        tr,
+                        tier_prices=tier_prices,
+                        model_prices=model_prices,
+                        node_tiers=node_tiers,
+                        ignore_cache=True,
+                    )
                     mid = str(tr.provider_id or "unknown")
                     node_stats.append(
                         {
@@ -110,6 +120,7 @@ async def evaluate_genome_on_split(
                             "tokens": tr.tokens_used or 0,
                             "provider_id": tr.provider_id,
                             "cost_usd": round(tr_cost, 8) if tr_cost is not None else None,
+                            "uncached_cost_usd": round(tr_uncached_cost, 8) if tr_uncached_cost is not None else None,
                         }
                     )
                     if tr.tokens_used:
@@ -118,6 +129,10 @@ async def evaluate_genome_on_split(
                         has_cost = True
                         task_cost_usd += tr_cost
                         cost_by_model[mid] = cost_by_model.get(mid, 0.0) + tr_cost
+                    if tr_uncached_cost is not None:
+                        has_uncached_cost = True
+                        task_uncached_cost_usd += tr_uncached_cost
+                        uncached_cost_by_model[mid] = uncached_cost_by_model.get(mid, 0.0) + tr_uncached_cost
 
             final_out = None
             node_traces: list[dict[str, Any]] = []
@@ -145,10 +160,12 @@ async def evaluate_genome_on_split(
                 "llm_calls": state.total_llm_calls,
                 "total_tokens": state.total_tokens_used or 0,
                 "total_cost_usd": round(task_cost_usd, 8) if has_cost else None,
+                "total_uncached_cost_usd": round(task_uncached_cost_usd, 8) if has_uncached_cost else None,
                 "failed_calls": task_failed_calls,
                 "errors": task_errors,
                 "tokens_by_model": tokens_by_model,
                 "cost_by_model": {k: round(v, 8) for k, v in cost_by_model.items()},
+                "uncached_cost_by_model": {k: round(v, 8) for k, v in uncached_cost_by_model.items()},
                 "node_stats": node_stats,
                 "node_traces": node_traces,
                 "final_data": (final_out or {}).get("data", {}),
@@ -166,9 +183,14 @@ async def evaluate_genome_on_split(
     total_calls = sum(r["llm_calls"] for r in results)
     any_cost = any(r["total_cost_usd"] is not None for r in results)
     total_cost_usd = round(sum(float(r["total_cost_usd"] or 0.0) for r in results), 6) if any_cost else None
+    any_uncached_cost = any(r.get("total_uncached_cost_usd") is not None for r in results)
+    total_uncached_cost_usd = (
+        round(sum(float(r.get("total_uncached_cost_usd") or 0.0) for r in results), 6) if any_uncached_cost else None
+    )
 
     tokens_by_model_agg: dict[str, int] = {}
     cost_by_model_agg: dict[str, float] = {}
+    uncached_cost_by_model_agg: dict[str, float] = {}
     node_hotspots: dict[str, dict[str, Any]] = {}
     route_counts: dict[str, int] = {}
     failed_calls_total = 0
@@ -184,16 +206,31 @@ async def evaluate_genome_on_split(
             tokens_by_model_agg[mid] = tokens_by_model_agg.get(mid, 0) + tok
         for mid, cost in r["cost_by_model"].items():
             cost_by_model_agg[mid] = cost_by_model_agg.get(mid, 0.0) + float(cost)
+        for mid, ucost in (r.get("uncached_cost_by_model") or {}).items():
+            uncached_cost_by_model_agg[mid] = uncached_cost_by_model_agg.get(mid, 0.0) + float(ucost)
         for ns in r["node_stats"]:
             nid = ns["node_id"]
             slot = node_hotspots.setdefault(
-                nid, {"calls": 0, "tokens": 0, "cost_usd": 0.0, "has_cost": False, "latency_ms": 0.0, "models": set()}
+                nid,
+                {
+                    "calls": 0,
+                    "tokens": 0,
+                    "cost_usd": 0.0,
+                    "has_cost": False,
+                    "uncached_cost_usd": 0.0,
+                    "has_uncached_cost": False,
+                    "latency_ms": 0.0,
+                    "models": set(),
+                },
             )
             slot["calls"] += 1
             slot["tokens"] += int(ns["tokens"])
             if ns.get("cost_usd") is not None:
                 slot["has_cost"] = True
                 slot["cost_usd"] += float(ns["cost_usd"])
+            if ns.get("uncached_cost_usd") is not None:
+                slot["has_uncached_cost"] = True
+                slot["uncached_cost_usd"] += float(ns["uncached_cost_usd"])
             slot["latency_ms"] = round(slot["latency_ms"] + float(ns["latency_ms"]), 1)
             if ns.get("provider_id"):
                 slot["models"].add(str(ns["provider_id"]))
@@ -208,6 +245,8 @@ async def evaluate_genome_on_split(
         }
         if v["has_cost"]:
             item["cost_usd"] = round(v["cost_usd"], 6)
+        if v["has_uncached_cost"]:
+            item["uncached_cost_usd"] = round(v["uncached_cost_usd"], 6)
         hotspots_clean[nid] = item
 
     return {
@@ -222,8 +261,10 @@ async def evaluate_genome_on_split(
         "sample_errors": sample_errors,
         "total_tokens": total_tokens,
         "total_cost_usd": total_cost_usd,
+        "total_uncached_cost_usd": total_uncached_cost_usd,
         "tokens_by_model": tokens_by_model_agg,
         "cost_by_model": {k: round(v, 6) for k, v in cost_by_model_agg.items()},
+        "uncached_cost_by_model": {k: round(v, 6) for k, v in uncached_cost_by_model_agg.items()},
         "route_counts": route_counts,
         "node_hotspots": hotspots_clean,
         "tasks": results,

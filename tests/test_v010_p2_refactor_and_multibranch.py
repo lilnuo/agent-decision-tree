@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import adt.evolution as evo_pkg  # noqa: E402
-from adt.engine.state import TaskState  # noqa: E402
+from adt.engine.state import NodeTrace, TaskState  # noqa: E402
 from adt.engine.tree_engine import BehaviorTreeEngine  # noqa: E402
 from adt.evolution import (  # noqa: E402
     auto_evolve,
@@ -27,11 +27,14 @@ from adt.evolution import (  # noqa: E402
 )
 from adt.evolution.auto_evolve import (  # noqa: E402
     TreeGenome,
+    _compute_trace_cost_usd,
     load_evaluator_fn,
     load_jsonl,
+    pareto_compare,
     render_evolution_report,
     run_evolution_loop,
     try_lineage_merge,
+    update_pareto_frontier,
     validate_genome,
 )
 from adt.executors.base import ExecutorResult  # noqa: E402
@@ -502,6 +505,172 @@ class TestV010P2RefactorAndMultibranch(unittest.TestCase):
             bb["billing_policy_checker"]["data"],
         )
         self.assertNotIn("data", user_payload["upstream_blackboard"]["huge_node"])
+
+    def test_uncached_list_price_usd_and_cache_immune_pareto_and_frontier(self) -> None:
+        trace = NodeTrace(
+            node_id="billing_policy_checker",
+            node_type="agent",
+            status="ok",
+            latency_ms=100.0,
+            llm_calls=1,
+            tokens_used=1_000_000,
+            prompt_tokens=900_000,
+            cached_tokens=800_000,
+            completion_tokens=100_000,
+            model_tier="strong",
+        )
+        prices = {"strong": (8.0, 40.0, 0.4)}
+        node_tiers = {"billing_policy_checker": "strong"}
+        billed = _compute_trace_cost_usd(trace, tier_prices=prices, node_tiers=node_tiers)
+        list_price = _compute_trace_cost_usd(trace, tier_prices=prices, node_tiers=node_tiers, ignore_cache=True)
+        # Billed: 100k*8 + 800k*0.4 + 100k*40 = 0.8 + 0.32 + 4.0 = 5.12
+        # List price: 900k*8 + 100k*40 = 7.2 + 4.0 = 11.2
+        self.assertAlmostEqual(billed, 5.12, places=6)
+        self.assertAlmostEqual(list_price, 11.2, places=6)
+
+        # Cache warmup alone (billed drops 40%, uncached flat) must NOT win efficiency Pareto
+        champ = {
+            "avg_score": 0.98,
+            "pass_rate": 0.96,
+            "total_tokens": 100000,
+            "avg_latency_ms": 5000.0,
+            "total_cost_usd": 1.00,
+            "total_uncached_cost_usd": 1.00,
+        }
+        cache_only = {
+            "avg_score": 0.98,
+            "pass_rate": 0.96,
+            "total_tokens": 100000,
+            "avg_latency_ms": 5000.0,
+            "total_cost_usd": 0.60,
+            "total_uncached_cost_usd": 1.00,
+        }
+        ok_cache, _, _ = pareto_compare(champ, cache_only)
+        self.assertFalse(ok_cache)
+
+        # Real structural downgrade (list-price USD drops 35%) MUST win
+        real_win = {
+            "avg_score": 0.98,
+            "pass_rate": 0.96,
+            "total_tokens": 100000,
+            "avg_latency_ms": 5000.0,
+            "total_cost_usd": 0.65,
+            "total_uncached_cost_usd": 0.65,
+        }
+        ok_real, reason_real, _ = pareto_compare(champ, real_win)
+        self.assertTrue(ok_real, reason_real)
+
+        # Frontier dominance also ignores cache-only billed dips
+        f_base = {
+            "genome_id": "g0",
+            "generation": 0,
+            "train_score": 0.98,
+            "train_pass_rate": 0.96,
+            "train_tokens": 100000,
+            "train_cost_usd": 1.00,
+            "train_uncached_cost_usd": 1.00,
+            "train_latency_ms": 5000.0,
+        }
+        f_cache = {**f_base, "genome_id": "g1", "generation": 1, "train_cost_usd": 0.60, "train_uncached_cost_usd": 1.00}
+        frontier = update_pareto_frontier([f_base], f_cache)
+        self.assertEqual({e["genome_id"] for e in frontier}, {"g0", "g1"})
+
+    def test_report_renders_dual_usd_and_frontier_switch_lineage_label(self) -> None:
+        lineage = {
+            "task_name": "support_router_multibranch",
+            "mode": "live_api",
+            "timestamp": "2027-01-02T19:00:00+08:00",
+            "generations": 3,
+            "train_size": 50,
+            "test_size": 50,
+            "tier_models": {"fast": "m-fast", "balanced": "m-bal", "strong": "m-strong"},
+            "heavy_model": "m-strong",
+            "mutator_model": "m-strong",
+            "minibatch_size": 16,
+            "minibatch_pruned_count": 2,
+            "merges_attempted": 1,
+            "merges_promoted": 1,
+            "frontier_parent_switches": 1,
+            "cumulative_cost_usd": 9.36,
+            "budget_exhausted": False,
+            "pareto_frontier": [
+                {
+                    "genome_id": "gen-3-cand-2",
+                    "generation": 3,
+                    "train_score": 1.0,
+                    "train_pass_rate": 1.0,
+                    "train_tokens": 252038,
+                    "train_cost_usd": 0.55401,
+                    "train_uncached_cost_usd": 1.12000,
+                    "train_latency_ms": 8960.0,
+                }
+            ],
+            "champion_history": [
+                {
+                    "generation": 0,
+                    "genome_id": "gen-0",
+                    "parent_id": None,
+                    "mutation": None,
+                    "hypothesis": "Baseline",
+                    "selection_reason": "baseline",
+                    "overfit_warning": False,
+                    "diff": "",
+                    "train_summary": {
+                        "avg_score": 0.96, "pass_rate": 0.92, "total_tokens": 270000,
+                        "total_cost_usd": 1.40, "total_uncached_cost_usd": 2.10, "avg_latency_ms": 8500.0,
+                    },
+                    "test_summary": {
+                        "avg_score": 0.98, "pass_rate": 0.94, "total_tokens": 270000,
+                        "total_cost_usd": 1.30, "total_uncached_cost_usd": 2.00, "avg_latency_ms": 8000.0,
+                    },
+                },
+                {
+                    "generation": 3,
+                    "genome_id": "gen-3-cand-2",
+                    "parent_id": "gen-2-cand-2",
+                    "mutation": {"op": "mutate_model_tier", "node_id": "refund_resolver"},
+                    "hypothesis": "Downgrade refund resolver",
+                    "selection_reason": "efficiency_pareto_win",
+                    "overfit_warning": False,
+                    "diff": "--- a\n+++ b\n@@ -1 +1 @@\n-strong\n+balanced\n",
+                    "train_summary": {
+                        "avg_score": 1.0, "pass_rate": 1.0, "total_tokens": 250000,
+                        "total_cost_usd": 0.55, "total_uncached_cost_usd": 1.12, "avg_latency_ms": 8900.0,
+                    },
+                    "test_summary": {
+                        "avg_score": 0.988, "pass_rate": 0.98, "total_tokens": 270000,
+                        "total_cost_usd": 0.70, "total_uncached_cost_usd": 1.28, "avg_latency_ms": 8980.0,
+                    },
+                },
+            ],
+            "all_candidates": [
+                {
+                    "generation": 2,
+                    "genome_id": "gen-2-cand-2",
+                    "parent_id": "gen-0",
+                    "status": "rolled_back",
+                    "mutation": {"op": "mutate_model_tier", "node_id": "incident_commander"},
+                    "train_score": 0.988,
+                    "reason": "kept in frontier",
+                },
+                {
+                    "generation": 3,
+                    "genome_id": "gen-3-cand-2",
+                    "parent_id": "gen-2-cand-2",
+                    "status": "promoted",
+                    "mutation": {"op": "mutate_model_tier", "node_id": "refund_resolver"},
+                    "train_score": 1.0,
+                    "test_score": 0.988,
+                    "reason": "efficiency_pareto_win",
+                },
+            ],
+        }
+        md = render_evolution_report(lineage)
+        self.assertIn("$4.10000 (billed $2.70000)", md)
+        self.assertIn("$2.40000 (billed $1.25000)", md)
+        self.assertIn("$1.12000 (billed $0.55401)", md)
+        self.assertIn("`mutate_model_tier` (refund_resolver; via `gen-2-cand-2`)", md)
+        self.assertIn("- **Lineage Parent**: `gen-2-cand-2` (frontier switch from `gen-0`)", md)
 
 
 if __name__ == "__main__":

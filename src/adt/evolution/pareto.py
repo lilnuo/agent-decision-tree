@@ -36,10 +36,11 @@ def _compute_trace_cost_usd(
     tier_prices: dict[str, tuple[float, ...]] | None = None,
     model_prices: dict[str, tuple[float, ...]] | None = None,
     node_tiers: dict[str, str] | None = None,
+    ignore_cache: bool = False,
 ) -> float | None:
-    """Resolve cache-aware USD cost for a single NodeTrace (GatewayRouter cost first, then price-map fallback)."""
+    """Resolve USD cost for a single NodeTrace (list-price when ignore_cache=True, else cache-aware billed cost)."""
     est = getattr(trace, "estimated_cost_usd", None)
-    if est is not None:
+    if not ignore_cache and est is not None:
         return float(est)
 
     pair: tuple[float, ...] | None = None
@@ -57,20 +58,33 @@ def _compute_trace_cost_usd(
                 pair = tier_prices[tier]
 
     if pair is None:
-        return None
+        return float(est) if est is not None else None
     in_per_1m, out_per_1m = pair[0], pair[1]
-    cached_per_1m = pair[2] if len(pair) >= 3 else in_per_1m
+    cached_per_1m = in_per_1m if ignore_cache else (pair[2] if len(pair) >= 3 else in_per_1m)
     prompt_tok = getattr(trace, "prompt_tokens", None)
     comp_tok = getattr(trace, "completion_tokens", None)
     if prompt_tok is not None or comp_tok is not None:
         p_tok = max(0, int(prompt_tok or 0))
-        c_tok = max(0, min(p_tok, int(getattr(trace, "cached_tokens", None) or 0)))
+        c_tok = 0 if ignore_cache else max(0, min(p_tok, int(getattr(trace, "cached_tokens", None) or 0)))
         uncached_p = p_tok - c_tok
         return (uncached_p * in_per_1m + c_tok * cached_per_1m + max(0, int(comp_tok or 0)) * out_per_1m) / 1_000_000.0
     total_tok = getattr(trace, "tokens_used", None)
     if total_tok is not None:
         return (int(total_tok) * ((in_per_1m + out_per_1m) / 2.0)) / 1_000_000.0
     return None
+
+
+def _comparison_cost_pair(base: dict[str, Any], cand: dict[str, Any]) -> tuple[float | None, float | None]:
+    """Pick apples-to-apples USD pair (preferring cache-free list-price USD when both sides have it)."""
+    ub = base.get("total_uncached_cost_usd")
+    uc = cand.get("total_uncached_cost_usd")
+    if isinstance(ub, (int, float)) and isinstance(uc, (int, float)) and ub > 0 and uc > 0:
+        return float(ub), float(uc)
+    cb = base.get("total_cost_usd")
+    cc = cand.get("total_cost_usd")
+    if isinstance(cb, (int, float)) and isinstance(cc, (int, float)) and cb > 0 and cc > 0:
+        return float(cb), float(cc)
+    return None, None
 
 
 def pareto_compare(
@@ -115,14 +129,8 @@ def pareto_compare(
     if s_delta < -0.01:
         return False, f"train score regressed ({s_base:.3f} -> {s_cand:.3f})", -1.0
 
-    cost_base = champ.get("total_cost_usd")
-    cost_cand = cand.get("total_cost_usd")
-    has_usd = (
-        isinstance(cost_base, (int, float))
-        and isinstance(cost_cand, (int, float))
-        and cost_base > 0
-        and cost_cand > 0
-    )
+    cost_base, cost_cand = _comparison_cost_pair(champ, cand)
+    has_usd = cost_base is not None and cost_cand is not None
 
     if has_usd:
         cost_ratio = float(cost_cand) / float(cost_base)
@@ -243,6 +251,10 @@ def slice_eval_summary(full_eval: dict[str, Any], indices: list[int]) -> dict[st
     total_cost_usd = (
         round(sum(float(r.get("total_cost_usd") or 0.0) for r in sub), 6) if any_cost else None
     )
+    any_uncached_cost = any(r.get("total_uncached_cost_usd") is not None for r in sub)
+    total_uncached_cost_usd = (
+        round(sum(float(r.get("total_uncached_cost_usd") or 0.0) for r in sub), 6) if any_uncached_cost else None
+    )
     tok_by_model: dict[str, int] = {}
     for r in sub:
         for mid, tok in (r.get("tokens_by_model") or {}).items():
@@ -255,6 +267,7 @@ def slice_eval_summary(full_eval: dict[str, Any], indices: list[int]) -> dict[st
         "avg_latency_ms": avg_lat,
         "total_tokens": total_tokens,
         "total_cost_usd": total_cost_usd,
+        "total_uncached_cost_usd": total_uncached_cost_usd,
         "tokens_by_model": tok_by_model,
         "tasks": sub,
     }
@@ -279,14 +292,8 @@ def passes_minibatch_gate(
     lat_c = max(1.0, float(cand_mini["avg_latency_ms"]))
     tok_drop = (tok_b - tok_c) / tok_b
     lat_drop = (lat_b - lat_c) / lat_b
-    cost_b = champ_slice.get("total_cost_usd")
-    cost_c = cand_mini.get("total_cost_usd")
-    has_usd = (
-        isinstance(cost_b, (int, float))
-        and isinstance(cost_c, (int, float))
-        and cost_b > 0
-        and cost_c > 0
-    )
+    cost_b, cost_c = _comparison_cost_pair(champ_slice, cand_mini)
+    has_usd = cost_b is not None and cost_c is not None
     cost_ratio = (float(cost_c) / float(cost_b)) if has_usd else 1.0
     usd_drop = (1.0 - cost_ratio) if has_usd else 0.0
 
@@ -378,16 +385,23 @@ def try_lineage_merge(
     return merged
 
 
-def _frontier_cost_value(entry: dict[str, Any], use_usd: bool) -> float:
-    if use_usd and isinstance(entry.get("train_cost_usd"), (int, float)):
+def _frontier_cost_value(entry: dict[str, Any], cost_mode: str) -> float:
+    if cost_mode == "uncached_usd" and isinstance(entry.get("train_uncached_cost_usd"), (int, float)):
+        return float(entry["train_uncached_cost_usd"])
+    if cost_mode in ("uncached_usd", "usd") and isinstance(entry.get("train_cost_usd"), (int, float)):
         return float(entry["train_cost_usd"])
     return float(entry.get("train_tokens", 0))
 
 
 def _dominates(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    use_usd = isinstance(a.get("train_cost_usd"), (int, float)) and isinstance(b.get("train_cost_usd"), (int, float))
+    if isinstance(a.get("train_uncached_cost_usd"), (int, float)) and isinstance(b.get("train_uncached_cost_usd"), (int, float)):
+        cost_mode = "uncached_usd"
+    elif isinstance(a.get("train_cost_usd"), (int, float)) and isinstance(b.get("train_cost_usd"), (int, float)):
+        cost_mode = "usd"
+    else:
+        cost_mode = "tokens"
     sa, sb = float(a["train_score"]), float(b["train_score"])
-    ca, cb = _frontier_cost_value(a, use_usd), _frontier_cost_value(b, use_usd)
+    ca, cb = _frontier_cost_value(a, cost_mode), _frontier_cost_value(b, cost_mode)
     la, lb = float(a["train_latency_ms"]), float(b["train_latency_ms"])
     no_worse = sa >= sb and ca <= cb and la <= lb
     strictly_better = sa > sb or ca < cb or la < lb
@@ -395,12 +409,17 @@ def _dominates(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def update_pareto_frontier(frontier: list[dict[str, Any]], entry: dict[str, Any]) -> list[dict[str, Any]]:
-    """Maintain the non-dominated Pareto archive across (score↑, cost/tokens↓, latency↓)."""
+    """Maintain the non-dominated Pareto archive across (score↑, list-price cost/tokens↓, latency↓)."""
     pool = [e for e in frontier if e.get("genome_id") != entry.get("genome_id")]
     pool.append(entry)
     kept = [cand for i, cand in enumerate(pool) if not any(_dominates(other, cand) for j, other in enumerate(pool) if i != j)]
-    use_usd_all = all(isinstance(e.get("train_cost_usd"), (int, float)) for e in kept)
-    kept.sort(key=lambda e: (-float(e["train_score"]), _frontier_cost_value(e, use_usd_all), str(e["genome_id"])))
+    if kept and all(isinstance(e.get("train_uncached_cost_usd"), (int, float)) for e in kept):
+        sort_mode = "uncached_usd"
+    elif kept and all(isinstance(e.get("train_cost_usd"), (int, float)) for e in kept):
+        sort_mode = "usd"
+    else:
+        sort_mode = "tokens"
+    kept.sort(key=lambda e: (-float(e["train_score"]), _frontier_cost_value(e, sort_mode), str(e["genome_id"])))
     return kept
 
 
@@ -412,6 +431,7 @@ def _make_frontier_entry(genome_id: str, generation: int, train_eval: dict[str, 
         "train_pass_rate": float(train_eval["pass_rate"]),
         "train_tokens": int(train_eval["total_tokens"]),
         "train_cost_usd": train_eval.get("total_cost_usd"),
+        "train_uncached_cost_usd": train_eval.get("total_uncached_cost_usd"),
         "train_latency_ms": float(train_eval["avg_latency_ms"]),
         "mutation": mutation,
     }
