@@ -215,3 +215,7 @@
 ### Phase 19：强基线真实美元帕累托实测收口（`op-0023`）
 - **排雷修复**：首跑发现并修掉 3 个真实使用痛点——零依赖自动加载 `.env`（不覆盖已有变量）、macOS Python 3.12 CA 证书兜底（强制 `CERT_REQUIRED`）、Gen 0 全调用失败立即抛错不再盲调 Mutator。
 - **反稻草人实测（`examples/issue_triage_strong_baseline`, `30/20`, 14m50s）**：手写 3 阶段全 `strong` 基线（起点 `95.0%/85.0%`, `$3.05100`）经 3 代进化后，Gen 1 细化 `severity_assessor` 推升盲测至 `100.0%/100.0%`，Gen 2 删节点掉分回滚，Gen 3 读取回滚经验改把 `policy_verifier` 降级为 `balanced`，最终盲测稳守 **`100.0%/100.0%`**、成本 **`$2.14844`（`-29.6%`）**、总 Token **`-3.6%`**、重模型 Token **`-39.0%`**、延迟微升 `+4.8%`、`OVERFIT=False`。
+
+### Phase 20：GitHub 开源对标与 `v0.9.0` 进化内核升级（`op-0024`）
+- **调研吸收**（MIT / Apache-2.0 友好开源，只学思想不抄代码）：对比 `gepa-ai/gepa`、`ShinkaEvolve`/`OpenEvolve` 与 FrugalGPT cascade，定位到 `v0.8.0` 的 4 处短板（Mutator 看不到中间节点轨迹、全量评估无剪枝与无预算熔断、单冠军贪心无血统交叉合并、静态切档无法运行时智能升档）。
+- **核心落地**：逐节点 `node_traces` 精准归因、两阶段 Minibatch 级联快筛 + `--max-budget-usd` 硬熔断、非支配帕累托前沿池 + 零 LLM 成本 `try_lineage_merge`、以及运行时 `escalate_to_tier` / `escalate_when` 智能升档（含 `NodeTrace.model_tier` 按档精确计费）。本阶段零 API 花费，全量单测与 5 套回归门禁全绿。

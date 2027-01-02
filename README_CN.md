@@ -72,7 +72,8 @@ flowchart TD
 
 1. **领域无关的自进化内核（`adt evolve-loop`）**：
    - 不绑死任何业务场景——工单分流、SQL 生成、缺陷定位、文本抽取、代码审计都能接；
-   - **4 类原子变异算子**：`mutate_prompt`（改节点 SOP）、`mutate_route`（改快筛/分支路由表达式）、`mutate_model_tier`（快/中/强模型分层自动调优）、`mutate_topology`（节点条件剪枝/删冗余节点）；
+   - **4 类原子变异算子 + 运行时动态升档**：`mutate_prompt`（改节点 SOP）、`mutate_route`（改快筛/分支路由表达式）、`mutate_model_tier`（快/中/强分层 + 可选 `escalate_to_tier` / `escalate_when` 运行时智能升档）、`mutate_topology`（节点条件剪枝/删冗余节点）；
+   - **`v0.9.0` 吸收 GEPA + OpenEvolve 核心机制**：逐节点 `node_traces` 精准归因、两阶段 Minibatch 级联快筛（`--minibatch-size`）、硬 USD 预算熔断（`--max-budget-usd`）、非支配帕累托前沿池，以及零 LLM 成本的血统感知模块化交叉合并（`merge_crossover`）；
    - **严格防过拟合与回滚记忆**：Mutator 只看 `train` 错题、节点耗时热点与 `experience_log.jsonl`，永远看不到 `test.jsonl`；每次进化强制检查 `OVERFIT_WARNING` 并生成标准 `diff` 谱系。
 2. **零外部依赖、纯 Python 3.10+ 标准库**：
    - 无需安装 LangChain / Ray / Docker，自带安全 AST 表达式求值（无 `eval`）、零依赖 YAML 加载器、多供应商 `GatewayRouter` 与原子会话落盘。
@@ -167,7 +168,7 @@ my_task/
 | **强基线帕累托降本实测 (`examples/issue_triage_strong_baseline`)** | `live_api`（`30 train / 20 held-out`, `gpt-6-sol`/`6.2-sol` `$2/$10` + `6.2-astra`/`6.3-astra` `$8/$40` per 1M） | `v0.8.0` USD 帕累托 `Gen 0 → Gen 3`：盲测 **`95.0%/85.0% → 100.0%/100.0%`**，成本 **`$3.05100 → $2.14844` (`-29.6%`)**，总 Token **`-3.6%`**，重模型 Token **`-39.0%`**，`OVERFIT=False`（代价：延迟 **`+4.8%`**、Mutator `20,848` tok、`N=20`） | [EVOLUTION_REPORT.md](records/runs/evolve-issue-triage-strong-live/EVOLUTION_REPORT.md) · [op-0023](records/operations/op-0023-v080-strong-baseline-usd-pareto-live.md) |
 | **代码仓库工具增强 A/B 实测 (`examples/code_repo_audit`)** | `live_api` (`m2_real_e2e_v1`, `N = 10`) | **All-Strong**（`gpt-6.3-astra`）：F1 **`69.6%`** vs Fair 单轮 `48.9%`（10/10 胜，代价 Token `2.72x`）；**Tiered 混搭**：F1 **`61.6%`**（`+12.7pp`）、P50 **`34.9s`**（快单轮 **`32.9%`**）、重模型 Token **`91.4k`**（比单轮还少 **`13.3%`**） | [四方帕累托](records/comparisons/m2-live-4way-pareto-gpt63-tiered.md) · [fail-005](records/failures/fail-005-live-api-amnesia-and-blind-reads.md) |
 | **20 题不可变盲测集 (`e2e_blind_v1`)** | `local`（12 口语/否定对抗 + 8 未见异构仓） | 路由 **`50.0% -> 95.0%`**；整题通过率 **`65.0%`**（诚实暴露 7 题开放边界：局部否定歧义与 Ruby/PHP/C#/Swift/Kotlin/`Makefile`） | [op-0017](records/operations/op-0017-hybrid-router-and-blind-benchmark-v050rc6.md) · [fail-004](records/failures/fail-004-blind-suite-scope-negation-and-unseen-ecosystems.md) |
-| **CI 确定性回归门禁** | `local`（86 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
+| **CI 确定性回归门禁** | `local`（93 单测 + 5 套 23 题） | 5 套回归门禁 **100.0%**，Python 3.10–3.12 CI 全绿 | [LEDGER.md](records/LEDGER.md) · [ci.yml](.github/workflows/ci.yml) |
 
 ---
 

@@ -18,6 +18,7 @@ class NodeTrace:
     cached_tokens: int | None = None
     completion_tokens: int | None = None
     provider_id: str | None = None
+    model_tier: str | None = None
     estimated_cost_usd: float | None = None
     gateway_trace: dict[str, Any] | None = None
     cache_hit: bool = False

@@ -167,6 +167,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional JSON map of tier/model -> [input_per_1m_usd, output_per_1m_usd] for single-endpoint USD Pareto",
     )
+    p_eloop.add_argument(
+        "--minibatch-size",
+        type=int,
+        default=0,
+        help="Stage-1 minibatch size for cascade screening before full train eval (0=disabled)",
+    )
+    p_eloop.add_argument(
+        "--max-budget-usd",
+        type=float,
+        default=None,
+        help="Hard cumulative USD budget cap for evolution loop",
+    )
     p_eloop.add_argument("--concurrency", type=int, default=4, help="Max concurrent LLM calls during split evaluation")
     p_eloop.add_argument("--timeout-s", type=float, default=90.0, help="Per-call timeout in seconds")
 
@@ -376,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
                 providers_path=args.providers,
                 gateway_strategy=args.gateway_strategy,
                 tier_prices=parsed_prices,
+                minibatch_size=args.minibatch_size,
+                max_budget_usd=args.max_budget_usd,
             )
         )
         summary_out = {
@@ -384,6 +398,10 @@ def main(argv: list[str] | None = None) -> int:
             "champion_dir": lineage["champion_dir"],
             "report_md": str(Path(args.out_dir) / "EVOLUTION_REPORT.md"),
             "pricing_enabled": lineage.get("pricing_enabled", False),
+            "cumulative_cost_usd": lineage.get("cumulative_cost_usd"),
+            "budget_exhausted": lineage.get("budget_exhausted", False),
+            "minibatch_pruned_count": lineage.get("minibatch_pruned_count", 0),
+            "pareto_frontier_size": len(lineage.get("pareto_frontier") or []),
             "champion_curve": [
                 {
                     "gen": c["generation"],

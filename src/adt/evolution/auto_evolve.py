@@ -1,4 +1,4 @@
-"""Autonomous LLM-Driven Self-Evolving Decision Tree Engine (v0.8.0).
+"""Autonomous LLM-Driven Self-Evolving Decision Tree Engine (v0.9.0).
 
 Zero external dependencies (Python 3.10+ stdlib only).
 
@@ -146,13 +146,21 @@ def validate_genome(genome: TreeGenome, sample_task: dict[str, Any] | None = Non
         return False, "tree.yaml must declare 'root' and non-empty 'branches'"
 
     sample_ctx = infer_signals(sample_task or {"user_goal": "sample test task"})
+    esc_sample_ctx = {
+        **sample_ctx,
+        "status": "ok",
+        "confidence": 0.9,
+        "has_data": True,
+        "needs_escalation": False,
+        "summary_len": 40,
+    }
 
-    def _check_expr(expr: Any, label: str) -> str | None:
+    def _check_expr(expr: Any, label: str, ctx_override: dict[str, Any] | None = None) -> str | None:
         if expr is None or str(expr).strip() in ("", "always"):
             return None
         try:
             ast.parse(str(expr), mode="eval")
-            eval_condition(str(expr), sample_ctx)
+            eval_condition(str(expr), ctx_override if ctx_override is not None else sample_ctx)
         except Exception as exc:
             return f"Invalid condition in {label} ({expr!r}): {exc}"
         return None
@@ -186,6 +194,12 @@ def validate_genome(genome: TreeGenome, sample_task: dict[str, Any] | None = Non
         tier = node.get("model_tier")
         if tier is not None and str(tier) not in VALID_TIERS:
             return f"{path} invalid model_tier: {tier!r}"
+        esc_tier = node.get("escalate_to_tier")
+        if esc_tier is not None and str(esc_tier) not in VALID_TIERS:
+            return f"{path} invalid escalate_to_tier: {esc_tier!r}"
+        esc_err = _check_expr(node.get("escalate_when"), f"{path}.escalate_when", ctx_override=esc_sample_ctx)
+        if esc_err:
+            return esc_err
         ntype = str(node.get("type", "agent"))
         if ntype in ("sequence", "parallel", "fallback"):
             children = node.get("children")
@@ -342,6 +356,18 @@ def apply_genome_mutation(
         if new_tier not in VALID_TIERS:
             raise ValueError(f"Invalid new_tier: {new_tier!r}")
         new_yaml = _set_yaml_node_field(new_yaml, node_id, "model_tier", json.dumps(new_tier))
+        esc_tier = mutation.get("escalate_to_tier")
+        if esc_tier is not None:
+            esc_tier_s = str(esc_tier).strip()
+            if esc_tier_s not in VALID_TIERS:
+                raise ValueError(f"Invalid escalate_to_tier: {esc_tier_s!r}")
+            new_yaml = _set_yaml_node_field(new_yaml, node_id, "escalate_to_tier", json.dumps(esc_tier_s))
+        esc_when = mutation.get("escalate_when")
+        if esc_when is not None:
+            esc_when_s = str(esc_when).strip()
+            if not esc_when_s:
+                raise ValueError("escalate_when must be non-empty when provided")
+            new_yaml = _set_yaml_node_field(new_yaml, node_id, "escalate_when", json.dumps(esc_when_s, ensure_ascii=False))
 
     elif op == "mutate_route":
         action = str(mutation.get("action", "")).strip()
@@ -525,7 +551,8 @@ def _compute_trace_cost_usd(
         if pid and str(pid) in tier_prices:
             pair = tier_prices[str(pid)]
         elif node_tiers:
-            tier = node_tiers.get(str(getattr(trace, "node_id", "")), "strong")
+            trace_tier = getattr(trace, "model_tier", None)
+            tier = str(trace_tier) if trace_tier else node_tiers.get(str(getattr(trace, "node_id", "")), "strong")
             if tier in tier_prices:
                 pair = tier_prices[tier]
 
@@ -615,10 +642,18 @@ async def evaluate_genome_on_split(
                         cost_by_model[mid] = cost_by_model.get(mid, 0.0) + tr_cost
 
             final_out = None
-            for out in reversed(state.agent_outputs):
+            node_traces: list[dict[str, Any]] = []
+            for out in state.agent_outputs:
                 if isinstance(out, dict) and out.get("node_type") == "agent":
                     final_out = out
-                    break
+                    node_traces.append(
+                        {
+                            "node_id": out.get("node_id"),
+                            "provider_id": out.get("provider_id"),
+                            "summary": str(out.get("summary", ""))[:180],
+                            "data": out.get("data", {}),
+                        }
+                    )
 
             return {
                 "task_id": str(task.get("id") or task.get("task_id") or state.task_id),
@@ -637,6 +672,7 @@ async def evaluate_genome_on_split(
                 "tokens_by_model": tokens_by_model,
                 "cost_by_model": {k: round(v, 8) for k, v in cost_by_model.items()},
                 "node_stats": node_stats,
+                "node_traces": node_traces,
                 "final_data": (final_out or {}).get("data", {}),
                 "final_summary": str((final_out or {}).get("summary", ""))[:200],
             }
@@ -778,13 +814,15 @@ class LLMMutator:
             '2) {"op": "mutate_route", "action": "replace_fast_rule", "old_match": "<exact existing match>", "new_match": "<safe python expr using goal_lower/ctx fields>"}\n'
             '   OR {"op": "mutate_route", "action": "add_fast_rule", "match": "<safe python expr>", "target": "<existing fast_paths key>"}\n'
             '   OR {"op": "mutate_route", "action": "replace_branch_condition", "old_condition": "<exact>", "new_condition": "<expr>"}\n'
-            '3) {"op": "mutate_model_tier", "node_id": "<id>", "new_tier": "fast"|"balanced"|"strong"}\n'
+            '3) {"op": "mutate_model_tier", "node_id": "<id>", "new_tier": "fast"|"balanced"|"strong", '
+            '"escalate_to_tier": "<optional strong|balanced>", "escalate_when": "<optional expr e.g. confidence < 0.75 or status == \'failed\'>"}\n'
             '4) {"op": "mutate_topology", "action": "set_node_condition", "node_id": "<id>", "condition": "<expr>"}\n'
             '   OR {"op": "mutate_topology", "action": "remove_node", "node_id": "<id>"}\n\n'
             "Rules:\n"
+            "- Inspect `node_traces` on each failure to assign credit to the EXACT upstream or downstream node that introduced the error (never guess blindly).\n"
             "- Prefer fixing the biggest accuracy failures FIRST (bad fast_rules, vague prompts lacking clear domain rules).\n"
             "- Once train score is strong (>= 0.85), ALSO propose cost/latency Pareto wins (e.g. downgrading a light node "
-            "from strong -> fast/balanced or pruning redundant nodes).\n"
+            "from strong -> fast/balanced with optional runtime `escalate_to_tier`, or pruning redundant nodes).\n"
             "- NEVER repeat a mutation that already rolled back in experience_history.\n"
             "- Return strict JSON object: "
             '{"diagnosis": "brief 2-sentence root cause", "proposals": [{"hypothesis": "...", "expected_effect": "...", "mutation": {...}}]}'
@@ -814,6 +852,7 @@ class LLMMutator:
                     "route_path": t["route_path"],
                     "score": t["score"],
                     "feedback": t["feedback"],
+                    "node_traces": t.get("node_traces", []),
                     "actual_data": t["final_data"],
                 }
                 for t in failed_tasks
@@ -950,6 +989,227 @@ def pareto_compare(
     )
 
 
+def select_minibatch(
+    train_tasks: list[dict[str, Any]],
+    champ_train: dict[str, Any],
+    minibatch_size: int,
+) -> list[int]:
+    """Deterministically select an error-weighted, stratified minibatch of task indices."""
+    n = len(train_tasks)
+    if minibatch_size <= 0 or minibatch_size >= n:
+        return list(range(n))
+    tasks = champ_train.get("tasks") or []
+    if len(tasks) != n:
+        step = max(1.0, n / minibatch_size)
+        return sorted({min(n - 1, int(i * step)) for i in range(minibatch_size)})
+
+    fail_quota = minibatch_size // 2 + (minibatch_size % 2)
+    fail_indices = sorted(
+        [i for i, t in enumerate(tasks) if not t.get("passed")],
+        key=lambda i: (float(tasks[i].get("score", 0.0)), i),
+    )
+    pass_indices = [i for i, t in enumerate(tasks) if t.get("passed")]
+
+    chosen: list[int] = fail_indices[:fail_quota]
+    rem = minibatch_size - len(chosen)
+    if rem > 0 and pass_indices:
+        if len(pass_indices) <= rem:
+            chosen.extend(pass_indices)
+        else:
+            stride = len(pass_indices) / rem
+            for k in range(rem):
+                idx = pass_indices[min(len(pass_indices) - 1, int(k * stride))]
+                if idx not in chosen:
+                    chosen.append(idx)
+    if len(chosen) < minibatch_size:
+        for i in range(n):
+            if i not in chosen:
+                chosen.append(i)
+                if len(chosen) >= minibatch_size:
+                    break
+    return sorted(chosen[:minibatch_size])
+
+
+def slice_eval_summary(full_eval: dict[str, Any], indices: list[int]) -> dict[str, Any]:
+    """Compute an apples-to-apples eval summary on a subset of task indices from a full eval."""
+    tasks = full_eval.get("tasks") or []
+    sub = [tasks[i] for i in indices if 0 <= i < len(tasks)]
+    n = len(sub)
+    avg_score = round(sum(float(r["score"]) for r in sub) / n, 4) if n else 0.0
+    pass_rate = round(sum(1 for r in sub if r["passed"]) / n, 4) if n else 0.0
+    avg_lat = round(sum(float(r["latency_ms"]) for r in sub) / n, 2) if n else 0.0
+    total_tokens = sum(int(r.get("total_tokens", 0)) for r in sub)
+    any_cost = any(r.get("total_cost_usd") is not None for r in sub)
+    total_cost_usd = (
+        round(sum(float(r.get("total_cost_usd") or 0.0) for r in sub), 6) if any_cost else None
+    )
+    tok_by_model: dict[str, int] = {}
+    for r in sub:
+        for mid, tok in (r.get("tokens_by_model") or {}).items():
+            tok_by_model[mid] = tok_by_model.get(mid, 0) + int(tok)
+    return {
+        "genome_id": full_eval.get("genome_id"),
+        "sample_size": n,
+        "avg_score": avg_score,
+        "pass_rate": pass_rate,
+        "avg_latency_ms": avg_lat,
+        "total_tokens": total_tokens,
+        "total_cost_usd": total_cost_usd,
+        "tokens_by_model": tok_by_model,
+        "tasks": sub,
+    }
+
+
+def passes_minibatch_gate(
+    champ_slice: dict[str, Any],
+    cand_mini: dict[str, Any],
+    *,
+    heavy_model: str | None = None,
+) -> tuple[bool, str]:
+    """Stage-1 cascade screening gate before paying for a full train evaluation."""
+    s_base = float(champ_slice["avg_score"])
+    s_cand = float(cand_mini["avg_score"])
+    if s_cand < s_base - 0.03:
+        return False, f"minibatch_pruned (score regressed {s_base:.3f} -> {s_cand:.3f})"
+
+    ok_p, p_reason, _ = pareto_compare(champ_slice, cand_mini, heavy_model=heavy_model)
+    if ok_p:
+        return True, f"minibatch_pass ({p_reason})"
+    if s_cand >= s_base + 0.01:
+        return True, f"minibatch_pass (score promising {s_base:.3f} -> {s_cand:.3f})"
+
+    if s_cand >= s_base - 0.015:
+        tok_b = max(1, int(champ_slice["total_tokens"]))
+        tok_c = max(1, int(cand_mini["total_tokens"]))
+        lat_b = max(1.0, float(champ_slice["avg_latency_ms"]))
+        lat_c = max(1.0, float(cand_mini["avg_latency_ms"]))
+        tok_drop = (tok_b - tok_c) / tok_b
+        lat_drop = (lat_b - lat_c) / lat_b
+        cost_b = champ_slice.get("total_cost_usd")
+        cost_c = cand_mini.get("total_cost_usd")
+        usd_drop = (
+            (float(cost_b) - float(cost_c)) / float(cost_b)
+            if isinstance(cost_b, (int, float)) and isinstance(cost_c, (int, float)) and cost_b > 0
+            else 0.0
+        )
+        heavy_drop = 0.0
+        if heavy_model:
+            hb = int((champ_slice.get("tokens_by_model") or {}).get(heavy_model, 0))
+            hc = int((cand_mini.get("tokens_by_model") or {}).get(heavy_model, 0))
+            if hb > 0:
+                heavy_drop = (hb - hc) / hb
+        if usd_drop >= 0.08 or tok_drop >= 0.08 or heavy_drop >= 0.10 or lat_drop >= 0.10:
+            return (
+                True,
+                f"minibatch_pass (efficiency promising: usd {-usd_drop*100:+.1f}%, tok {-tok_drop*100:+.1f}%, heavy {-heavy_drop*100:+.1f}%)",
+            )
+
+    return False, f"minibatch_pruned (score {s_base:.3f} -> {s_cand:.3f}, no quality/efficiency promise)"
+
+
+def _mutation_target_key(mutation: dict[str, Any] | None) -> tuple[str, str] | None:
+    if not isinstance(mutation, dict):
+        return None
+    op = str(mutation.get("op", "")).strip()
+    if op == "mutate_prompt":
+        nid = str(mutation.get("node_id", "")).strip()
+        return ("prompt", nid) if nid else None
+    if op == "mutate_model_tier":
+        nid = str(mutation.get("node_id", "")).strip()
+        return ("tier", nid) if nid else None
+    if op == "mutate_route":
+        return ("route", "root")
+    if op == "mutate_topology":
+        nid = str(mutation.get("node_id", "")).strip()
+        return ("topology", nid) if nid else None
+    return None
+
+
+def try_lineage_merge(
+    parent_genome: TreeGenome,
+    cand_a: TreeGenome,
+    cand_b: TreeGenome,
+    *,
+    genome_id: str,
+    generation: int,
+    sample_task: dict[str, Any] | None = None,
+) -> TreeGenome | None:
+    """Zero-cost GEPA-style lineage-aware modular crossover for disjoint sibling mutations."""
+    if cand_a.parent_id != parent_genome.genome_id or cand_b.parent_id != parent_genome.genome_id:
+        return None
+    mut_a = cand_a.mutation_applied
+    mut_b = cand_b.mutation_applied
+    key_a = _mutation_target_key(mut_a)
+    key_b = _mutation_target_key(mut_b)
+    if key_a is None or key_b is None or key_a == key_b:
+        return None
+    assert mut_a is not None and mut_b is not None
+    if mut_a.get("op") == "mutate_topology" and mut_a.get("action") == "remove_node" and key_b[1] == key_a[1]:
+        return None
+    if mut_b.get("op") == "mutate_topology" and mut_b.get("action") == "remove_node" and key_a[1] == key_b[1]:
+        return None
+    try:
+        merged = apply_genome_mutation(
+            cand_a,
+            mut_b,
+            genome_id=genome_id,
+            generation=generation,
+            sample_task=sample_task,
+        )
+    except Exception:
+        return None
+    merged.parent_id = f"{cand_a.genome_id}+{cand_b.genome_id}"
+    merged.mutation_applied = {
+        "op": "merge_crossover",
+        "parents": [cand_a.genome_id, cand_b.genome_id],
+        "mutations": [dict(mut_a), dict(mut_b)],
+    }
+    return merged
+
+
+def _frontier_cost_value(entry: dict[str, Any], use_usd: bool) -> float:
+    if use_usd and isinstance(entry.get("train_cost_usd"), (int, float)):
+        return float(entry["train_cost_usd"])
+    return float(entry.get("train_tokens", 0))
+
+
+def _dominates(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    use_usd = isinstance(a.get("train_cost_usd"), (int, float)) and isinstance(b.get("train_cost_usd"), (int, float))
+    sa, sb = float(a["train_score"]), float(b["train_score"])
+    ca, cb = _frontier_cost_value(a, use_usd), _frontier_cost_value(b, use_usd)
+    la, lb = float(a["train_latency_ms"]), float(b["train_latency_ms"])
+    no_worse = sa >= sb and ca <= cb and la <= lb
+    strictly_better = sa > sb or ca < cb or la < lb
+    return no_worse and strictly_better
+
+
+def update_pareto_frontier(frontier: list[dict[str, Any]], entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Maintain the non-dominated Pareto archive across (score↑, cost/tokens↓, latency↓)."""
+    pool = [e for e in frontier if e.get("genome_id") != entry.get("genome_id")]
+    pool.append(entry)
+    kept = [cand for i, cand in enumerate(pool) if not any(_dominates(other, cand) for j, other in enumerate(pool) if i != j)]
+    use_usd_all = all(isinstance(e.get("train_cost_usd"), (int, float)) for e in kept)
+    kept.sort(key=lambda e: (-float(e["train_score"]), _frontier_cost_value(e, use_usd_all), str(e["genome_id"])))
+    return kept
+
+
+def _make_frontier_entry(genome_id: str, generation: int, train_eval: dict[str, Any], mutation: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "genome_id": genome_id,
+        "generation": generation,
+        "train_score": float(train_eval["avg_score"]),
+        "train_pass_rate": float(train_eval["pass_rate"]),
+        "train_tokens": int(train_eval["total_tokens"]),
+        "train_cost_usd": train_eval.get("total_cost_usd"),
+        "train_latency_ms": float(train_eval["avg_latency_ms"]),
+        "mutation": mutation,
+    }
+
+
+def _sanitize_mermaid_id(raw: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_]", "_", raw)
+
+
 def render_evolution_report(lineage: dict[str, Any]) -> str:
     """Render publication-grade EVOLUTION_REPORT.md with Mermaid lineage tree, Train/Held-Out table, and diffs."""
     champs = lineage["champion_history"]
@@ -1001,8 +1261,9 @@ def render_evolution_report(lineage: dict[str, Any]) -> str:
         f'    {gen0["genome_id"].replace("-", "_")}["Gen 0 Baseline<br/>Test: {gen0["test_summary"]["avg_score"]*100:.1f}% | Train: {gen0["train_summary"]["avg_score"]*100:.1f}%"]'
     )
     for ev in events:
-        nid = ev["genome_id"].replace("-", "_")
-        pid = ev["parent_id"].replace("-", "_")
+        nid = _sanitize_mermaid_id(ev["genome_id"])
+        raw_pid = str(ev.get("parent_id", ""))
+        pids = [_sanitize_mermaid_id(p) for p in raw_pid.split("+") if p]
         op = (ev.get("mutation") or {}).get("op", "invalid")
         if ev["status"] == "promoted":
             te_sc = ev.get("test_score")
@@ -1010,15 +1271,25 @@ def render_evolution_report(lineage: dict[str, Any]) -> str:
             lines.append(
                 f'    {nid}["PROMOTED {ev["genome_id"]}<br/>{op} | Train: {ev["train_score"]*100:.1f}% {te_str}"]'
             )
-            lines.append(f'    {pid} -->|"WIN"| {nid}')
+            edge_label = "MERGE" if op == "merge_crossover" else "WIN"
+            for pid in pids:
+                lines.append(f'    {pid} -->|"{edge_label}"| {nid}')
         elif ev["status"] == "rolled_back":
             lines.append(
                 f'    {nid}["ROLLED BACK {ev["genome_id"]}<br/>{op} | Train: {ev["train_score"]*100:.1f}%"]'
             )
-            lines.append(f'    {pid} -.->|"reject"| {nid}')
+            for pid in pids:
+                lines.append(f'    {pid} -.->|"reject"| {nid}')
+        elif ev["status"] == "pruned_minibatch":
+            lines.append(
+                f'    {nid}["PRUNED {ev["genome_id"]}<br/>{op} | Mini: {ev["train_score"]*100:.1f}%"]'
+            )
+            for pid in pids:
+                lines.append(f'    {pid} -.->|"minibatch"| {nid}')
         else:
             lines.append(f'    {nid}["INVALID {ev["genome_id"]}<br/>{op}"]')
-            lines.append(f'    {pid} -.->|"invalid"| {nid}')
+            for pid in pids:
+                lines.append(f'    {pid} -.->|"invalid"| {nid}')
     lines.append("```")
 
     lines.extend(["", "## 3. Autonomous Discoveries (Exact Unified Diffs of Promoted Mutations)", ""])
@@ -1041,6 +1312,29 @@ def render_evolution_report(lineage: dict[str, Any]) -> str:
         for r in rejected:
             lines.append(f"- `{r['genome_id']}` (`{r['status']}`): {r.get('reason', '')}")
 
+    frontier = lineage.get("pareto_frontier") or []
+    lines.extend(["", "## 5. Pareto Frontier & Evolution Efficiency", ""])
+    lines.append(
+        f"- **Minibatch Cascade**: `size={lineage.get('minibatch_size', 0)}` · `pruned={lineage.get('minibatch_pruned_count', 0)}`  \n"
+        f"- **Lineage Merges**: `attempted={lineage.get('merges_attempted', 0)}` · `promoted={lineage.get('merges_promoted', 0)}`  \n"
+        f"- **Budget Fuse**: `spent=${float(lineage.get('cumulative_cost_usd') or 0.0):.5f}` · `exhausted={bool(lineage.get('budget_exhausted', False))}`"
+    )
+    if frontier:
+        lines.extend(
+            [
+                "",
+                "| Genome ID | Gen | Train Score / Pass | Train Tokens | Train Cost (USD) | Avg Latency |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: |",
+            ]
+        )
+        for fe in frontier:
+            fcost = f"${float(fe['train_cost_usd']):.5f}" if isinstance(fe.get("train_cost_usd"), (int, float)) else "N/A"
+            lines.append(
+                f"| `{fe['genome_id']}` | Gen {fe['generation']} | "
+                f"{fe['train_score']*100:.1f}% / {fe['train_pass_rate']*100:.1f}% | "
+                f"{fe['train_tokens']} | {fcost} | {fe['train_latency_ms']:.0f} ms |"
+            )
+
     return "\n".join(lines) + "\n"
 
 
@@ -1060,6 +1354,8 @@ async def run_evolution_loop(
     providers_path: str | Path | None = None,
     gateway_strategy: str = "gated_effective_cost",
     tier_prices: dict[str, tuple[float, float]] | None = None,
+    minibatch_size: int = 0,
+    max_budget_usd: float | None = None,
     executor_factory_override: Callable[[Path], NodeExecutor] | None = None,
     mutator_override: Any | None = None,
     verbose: bool = True,
@@ -1166,6 +1462,18 @@ async def run_evolution_loop(
     all_candidates: list[dict[str, Any]] = []
     experience_history: list[dict[str, Any]] = []
     total_mutator_tokens = 0
+    cumulative_cost_usd = 0.0
+    if isinstance(champ_train.get("total_cost_usd"), (int, float)):
+        cumulative_cost_usd += float(champ_train["total_cost_usd"])
+    if isinstance(champ_test.get("total_cost_usd"), (int, float)):
+        cumulative_cost_usd += float(champ_test["total_cost_usd"])
+    minibatch_pruned_count = 0
+    merges_attempted = 0
+    merges_promoted = 0
+    budget_exhausted = False
+    pareto_frontier: list[dict[str, Any]] = update_pareto_frontier(
+        [], _make_frontier_entry(champ_genome.genome_id, 0, champ_train, None)
+    )
     exp_log_path = o_dir / "experience_log.jsonl"
 
     def _append_exp(entry: dict[str, Any]) -> None:
@@ -1173,7 +1481,21 @@ async def run_evolution_loop(
         with open(exp_log_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+    def _add_cost(ev: dict[str, Any]) -> None:
+        nonlocal cumulative_cost_usd
+        if isinstance(ev.get("total_cost_usd"), (int, float)):
+            cumulative_cost_usd = round(cumulative_cost_usd + float(ev["total_cost_usd"]), 6)
+
     for gen_idx in range(1, generations + 1):
+        if max_budget_usd is not None and cumulative_cost_usd >= max_budget_usd:
+            budget_exhausted = True
+            if verbose:
+                print(
+                    f"[evolve-loop] Budget fuse reached (${cumulative_cost_usd:.5f} >= ${max_budget_usd:.5f}); stopping before Gen {gen_idx}.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            break
         if verbose:
             print(f"[evolve-loop] Gen {gen_idx}/{generations}: asking LLM Mutator for {candidates_per_gen} mutations...", file=sys.stderr, flush=True)
 
@@ -1187,8 +1509,22 @@ async def run_evolution_loop(
         total_mutator_tokens += mut_tok
 
         winning_candidates: list[tuple[float, TreeGenome, dict[str, Any], dict[str, Any], str]] = []
+        full_train_siblings: list[tuple[TreeGenome, dict[str, Any], dict[str, Any]]] = []
+        use_minibatch = 0 < minibatch_size < len(train_tasks)
+        mb_indices = select_minibatch(train_tasks, champ_train, minibatch_size) if use_minibatch else []
+        mb_tasks = [train_tasks[i] for i in mb_indices] if use_minibatch else []
+        champ_mb_slice = slice_eval_summary(champ_train, mb_indices) if use_minibatch else {}
 
         for c_idx, prop in enumerate(proposals, start=1):
+            if max_budget_usd is not None and cumulative_cost_usd >= max_budget_usd:
+                budget_exhausted = True
+                if verbose:
+                    print(
+                        f"[evolve-loop] Budget fuse reached (${cumulative_cost_usd:.5f} >= ${max_budget_usd:.5f}); stopping Gen {gen_idx}.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                break
             cid = f"gen-{gen_idx}-cand-{c_idx}"
             mut_spec = prop.get("mutation") or {}
             hyp = str(prop.get("hypothesis", ""))
@@ -1217,6 +1553,43 @@ async def run_evolution_loop(
                     print(f"  [{cid}] INVALID mutation: {exc}", file=sys.stderr, flush=True)
                 continue
 
+            # Stage-1 Minibatch Cascade Screening (GEPA / OpenEvolve style)
+            if use_minibatch:
+                cand_mini = await evaluate_genome_on_split(
+                    cand_genome,
+                    mb_tasks,
+                    evaluator_fn,
+                    exec_factory,
+                    genomes_dir / cid,
+                    concurrency=concurrency,
+                    timeout_s=timeout_s,
+                    tier_prices=tier_prices,
+                )
+                _add_cost(cand_mini)
+                mb_ok, mb_reason = passes_minibatch_gate(champ_mb_slice, cand_mini, heavy_model=heavy_model)
+                if not mb_ok:
+                    minibatch_pruned_count += 1
+                    ev_rec = {
+                        "generation": gen_idx,
+                        "genome_id": cid,
+                        "parent_id": champ_genome.genome_id,
+                        "status": "pruned_minibatch",
+                        "mutation": mut_spec,
+                        "hypothesis": hyp,
+                        "train_score": cand_mini["avg_score"],
+                        "train_tokens": cand_mini["total_tokens"],
+                        "train_cost_usd": cand_mini.get("total_cost_usd"),
+                        "reason": mb_reason,
+                    }
+                    all_candidates.append(ev_rec)
+                    _append_exp(ev_rec)
+                    if verbose:
+                        print(f"  [{cid}] PRUNED stage-1 ({len(mb_tasks)}/{len(train_tasks)}): {mb_reason}", file=sys.stderr, flush=True)
+                    continue
+                if max_budget_usd is not None and cumulative_cost_usd >= max_budget_usd:
+                    budget_exhausted = True
+                    break
+
             cand_train = await evaluate_genome_on_split(
                 cand_genome,
                 train_tasks,
@@ -1227,6 +1600,10 @@ async def run_evolution_loop(
                 timeout_s=timeout_s,
                 tier_prices=tier_prices,
             )
+            _add_cost(cand_train)
+            pareto_frontier = update_pareto_frontier(
+                pareto_frontier, _make_frontier_entry(cid, gen_idx, cand_train, mut_spec)
+            )
             accepted, sel_reason, priority = pareto_compare(champ_train, cand_train, heavy_model=heavy_model)
             if verbose:
                 print(
@@ -1236,6 +1613,8 @@ async def run_evolution_loop(
                     file=sys.stderr,
                     flush=True,
                 )
+            if float(cand_train["avg_score"]) >= float(champ_train["avg_score"]) - 0.01:
+                full_train_siblings.append((cand_genome, cand_train, prop))
             if accepted:
                 winning_candidates.append((priority, cand_genome, cand_train, prop, sel_reason))
             else:
@@ -1253,15 +1632,85 @@ async def run_evolution_loop(
                 all_candidates.append(ev_rec)
                 _append_exp(ev_rec)
 
+        # Pillar 3: Zero-Cost Lineage-Aware Modular Merge (GEPA Algorithm 3)
+        if (
+            len(full_train_siblings) >= 2
+            and not (max_budget_usd is not None and cumulative_cost_usd >= max_budget_usd)
+        ):
+            merge_id = f"gen-{gen_idx}-merge-1"
+            merged_genome: TreeGenome | None = None
+            for i in range(len(full_train_siblings)):
+                for j in range(i + 1, len(full_train_siblings)):
+                    cand_a = full_train_siblings[i][0]
+                    cand_b = full_train_siblings[j][0]
+                    merged_genome = try_lineage_merge(
+                        champ_genome,
+                        cand_a,
+                        cand_b,
+                        genome_id=merge_id,
+                        generation=gen_idx,
+                        sample_task=train_tasks[0] if train_tasks else None,
+                    )
+                    if merged_genome is not None:
+                        break
+                if merged_genome is not None:
+                    break
+            if merged_genome is not None:
+                merges_attempted += 1
+                m_prop = {
+                    "hypothesis": f"Zero-cost lineage merge combining disjoint sibling mutations ({merged_genome.parent_id}).",
+                    "mutation": merged_genome.mutation_applied,
+                }
+                m_train = await evaluate_genome_on_split(
+                    merged_genome,
+                    train_tasks,
+                    evaluator_fn,
+                    exec_factory,
+                    genomes_dir / merge_id,
+                    concurrency=concurrency,
+                    timeout_s=timeout_s,
+                    tier_prices=tier_prices,
+                )
+                _add_cost(m_train)
+                pareto_frontier = update_pareto_frontier(
+                    pareto_frontier, _make_frontier_entry(merge_id, gen_idx, m_train, merged_genome.mutation_applied)
+                )
+                m_acc, m_reason, m_prio = pareto_compare(champ_train, m_train, heavy_model=heavy_model)
+                if verbose:
+                    print(
+                        f"  [{merge_id}] op=merge_crossover | train={m_train['avg_score']*100:.1f}% "
+                        f"tok={m_train['total_tokens']} -> {'ACCEPT' if m_acc else 'REJECT'} ({m_reason})",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                if m_acc:
+                    winning_candidates.append((round(m_prio + 0.05, 4), merged_genome, m_train, m_prop, m_reason))
+                else:
+                    ev_rec = {
+                        "generation": gen_idx,
+                        "genome_id": merge_id,
+                        "parent_id": merged_genome.parent_id,
+                        "status": "rolled_back",
+                        "mutation": merged_genome.mutation_applied,
+                        "hypothesis": m_prop["hypothesis"],
+                        "train_score": m_train["avg_score"],
+                        "train_tokens": m_train["total_tokens"],
+                        "reason": m_reason,
+                    }
+                    all_candidates.append(ev_rec)
+                    _append_exp(ev_rec)
+
         if winning_candidates:
             winning_candidates.sort(key=lambda x: x[0], reverse=True)
             best_prio, best_genome, best_train, best_prop, best_reason = winning_candidates[0]
+            if (best_genome.mutation_applied or {}).get("op") == "merge_crossover":
+                merges_promoted += 1
             # Any other non-best accepted candidates are archived as runner_up/rolled_back
             for _, loser_g, loser_tr, loser_p, loser_r in winning_candidates[1:]:
                 ev_rec = {
                     "generation": gen_idx,
                     "genome_id": loser_g.genome_id,
-                    "parent_id": champ_genome.genome_id,
+                    "parent_id": loser_g.parent_id or champ_genome.genome_id,
                     "status": "rolled_back",
                     "mutation": loser_p.get("mutation"),
                     "hypothesis": str(loser_p.get("hypothesis", "")),
@@ -1282,6 +1731,7 @@ async def run_evolution_loop(
                 timeout_s=timeout_s,
                 tier_prices=tier_prices,
             )
+            _add_cost(best_test)
             overfit_warn = (
                 (best_train["avg_score"] - champ_train["avg_score"] >= 0.03)
                 and (best_test["avg_score"] - champ_test["avg_score"] <= -0.05)
@@ -1291,7 +1741,7 @@ async def run_evolution_loop(
             ev_win = {
                 "generation": gen_idx,
                 "genome_id": best_genome.genome_id,
-                "parent_id": champ_genome.genome_id,
+                "parent_id": best_genome.parent_id or champ_genome.genome_id,
                 "status": "promoted",
                 "mutation": best_prop.get("mutation"),
                 "hypothesis": str(best_prop.get("hypothesis", "")),
@@ -1345,6 +1795,13 @@ async def run_evolution_loop(
         "mutator_tokens_used": total_mutator_tokens,
         "providers_path": str(providers_path) if providers_path else None,
         "pricing_enabled": bool(providers_path or tier_prices),
+        "minibatch_size": minibatch_size,
+        "minibatch_pruned_count": minibatch_pruned_count,
+        "merges_attempted": merges_attempted,
+        "merges_promoted": merges_promoted,
+        "cumulative_cost_usd": round(cumulative_cost_usd, 6),
+        "budget_exhausted": budget_exhausted,
+        "pareto_frontier": pareto_frontier,
         "champion_dir": str(o_dir / "champion"),
         "final_champion_id": champ_genome.genome_id,
         "champion_history": champion_history,
