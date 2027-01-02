@@ -1,0 +1,169 @@
+version: "gen-2-cand-1"
+parent_version: "gen-1-cand-2"
+name: "agent-decision-tree"
+description: "面向代码工作、项目分析与深度学习的行为决策树配置（含快慢路径与并发原语）"
+
+settings:
+  # 速度与成本护栏
+  default_timeout_ms: 30000
+  max_retries_per_node: 2
+  enable_repo_cache: true          # 按 repo + git commit sha 缓存测绘结果
+  trace_logging: true
+
+  # 模型分层：轻量节点用快模型，核心推理用强模型
+  model_tiers:
+    fast: "fast-tier"              # 路由兜底、摘要、格式校验
+    balanced: "balanced-tier"      # 审查、陪练、笔记整理
+    strong: "strong-tier"          # 架构、编码、排错、源码解剖、原理导师
+
+  # 自我迭代护栏（离线异步运行，绝不阻塞在线响应）
+  evolution:
+    mode: "offline"
+    allowed_mutation_layers: ["L1_node", "L2_route", "L3_topology"]
+    single_layer_per_iteration: true     # 控制变量：每次迭代只动一层
+    editable_targets: ["config/tree.yaml", "prompts/"]
+    readonly_paths: ["benchmarks/", "src/engine/"]
+    require_diff_report: true
+    require_benchmark_comparison: true
+    max_latency_regression_pct: 20       # 延迟退化超 20% 自动预警/阻止晋级
+    auto_promote: false                  # 初期由人工审阅对比报告后决策
+
+root:
+  id: "hybrid_router"
+  type: "router"
+  description: "规则快筛(<10ms)优先，未命中再走轻量模型分类"
+  fast_rules:
+    - match: "has_traceback or (has_error_log and intent == 'fix_bug')"
+      target: "fast_path_debug"
+    - match: "intent == 'learn_concept' and not has_repo_path"
+      target: "fast_path_tutor"
+  fallback_model_tier: "fast"
+  branches:
+    - condition: "intent in ['implement', 'refactor', 'fix_bug']"
+      target: "branch_build_fix"
+    - condition: "intent in ['understand_repo', 'trace_flow', 'audit_arch']"
+      target: "branch_analyze"
+    - condition: "intent in ['learn_concept', 'practice', 'summarize_notes']"
+      target: "branch_learn"
+
+# 单跳快路径：简单任务直接响应，避免多跳延迟
+fast_paths:
+  fast_path_debug:
+    type: "agent"
+    agent: "debugger"
+    model_tier: "strong"
+    tools: ["read_file", "search_code", "run_tests"]
+
+  fast_path_tutor:
+    type: "agent"
+    agent: "tutor"
+    model_tier: "strong"
+    tools: []
+
+# 复杂任务行为树主干（支持 sequence / parallel / fallback / decorator）
+branches:
+  branch_build_fix:
+    type: "sequence"
+    description: "代码工作主干"
+    children:
+      - id: "architect"
+        type: "agent"
+        role: "架构师"
+        model_tier: "strong"
+        condition: "task_complexity == 'high' or needs_design"
+        tools: ["read_file", "list_dir", "search_code"]
+      - id: "debugger"
+        type: "agent"
+        role: "排错专家"
+        model_tier: "strong"
+        condition: "intent == 'fix_bug'"
+        tools: ["read_file", "search_code", "run_tests", "git_diff"]
+      - id: "coder"
+        type: "agent"
+        role: "编码手"
+        model_tier: "strong"
+        condition: "needs_code_change"
+        tools: ["read_file", "edit_file", "write_file"]
+      - id: "reviewer"
+        type: "agent"
+        role: "审查测试官"
+        model_tier: "balanced"
+        tools: ["git_diff", "run_tests"]
+        gatekeeper: true
+
+  branch_analyze:
+    type: "sequence"
+    description: "项目分析主干（前置信息收集并行加速）"
+    children:
+      - id: "parallel_recon"
+        type: "parallel"
+        description: "并行执行仓库测绘与关键依赖扫描"
+        children:
+          - id: "repo_mapper"
+            type: "agent"
+            role: "仓库测绘员"
+            model_tier: "fast"
+            use_cache: true
+            tools: ["list_dir", "read_file"]
+          - id: "dep_scanner"
+            type: "tool_only"        # 纯确定性脚本，0 LLM 延迟
+            role: "依赖与入口扫描器"
+            tools: ["scan_manifests", "detect_entrypoints"]
+      - id: "code_reader_with_fallback"
+        type: "fallback"
+        description: "主链路深挖失败或超时时自动降级为精简摘要模式"
+        children:
+          - id: "code_reader"
+            type: "agent"
+            role: "源码解剖师"
+            model_tier: "strong"
+            condition: "depth in ['medium', 'deep']"
+            tools: ["search_code", "read_file"]
+          - id: "code_reader_lite"
+            type: "agent"
+            role: "精简源码概览"
+            model_tier: "fast"
+            tools: ["read_file"]
+      - id: "auditor"
+        type: "agent"
+        role: "架构审计师"
+        model_tier: "strong"
+        condition: "intent == 'audit_arch' or depth == 'deep'"
+        tools: ["search_code", "read_file"]
+
+  branch_learn:
+    type: "sequence"
+    description: "深度学习主干"
+    children:
+      - id: "tutor"
+        type: "agent"
+        role: "原理导师"
+        model_tier: "strong"
+        tools: ["read_file"]
+      - id: "learn_followup"
+        type: "parallel"
+        children:
+          - id: "coach"
+            type: "agent"
+            role: "实战陪练"
+            model_tier: "balanced"
+            condition: "wants_practice"
+            tools: ["run_tests"]
+          - id: "note_taker"
+            type: "agent"
+            role: "笔记官"
+            model_tier: "fast"
+            condition: "wants_notes"
+            tools: ["write_file"]
+
+gatekeeper:
+  id: "final_gatekeeper"
+  deterministic_checks:
+    - "referenced_files_exist"
+    - "tests_pass_if_code_changed"
+    - "output_schema_valid"
+  llm_checks:
+    enabled_when: "task_complexity == 'high'"
+    model_tier: "fast"
+    criteria: ["output_matches_user_goal"]
+  on_fail: "retry_previous_node_with_feedback"

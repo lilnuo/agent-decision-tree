@@ -25,8 +25,8 @@ BENCH_JSON = REPO_ROOT / "benchmarks" / "analyze_v1.json"
 class TestAgentDecisionTree(unittest.TestCase):
     def test_yaml_loader_parses_real_tree_config(self) -> None:
         cfg = load_yaml_file(TREE_YAML)
-        self.assertEqual(cfg["version"], "0.1.1")
-        self.assertEqual(cfg["parent_version"], "0.1.0")
+        self.assertEqual(cfg["version"], "0.1.2")
+        self.assertEqual(cfg["parent_version"], "0.1.1")
         self.assertEqual(cfg["settings"]["evolution"]["max_latency_regression_pct"], 20)
         self.assertTrue(cfg["settings"]["evolution"]["single_layer_per_iteration"])
         self.assertEqual(len(cfg["root"]["fast_rules"]), 2)
